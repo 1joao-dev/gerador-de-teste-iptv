@@ -30,13 +30,18 @@ export default async function handler(req, res) {
             method: "POST",
             body: { username: session.username },
           });
-          if (result.status === 401 || result.data?.authenticated !== true || !result.data?.user) {
+          if (result.status === 401) {
             if (activeSession?.username === session.username) clearUserSessionCookies(res, session.username);
             else clearAccountSessionCookie(res, session.username);
             continue;
           }
           if (result.status !== 200) {
             return res.status(result.status).json({ message: result.data?.message || "Não foi possível validar as contas salvas." });
+          }
+          if (result.data?.authenticated !== true || !result.data?.user) {
+            if (activeSession?.username === session.username) clearUserSessionCookies(res, session.username);
+            else clearAccountSessionCookie(res, session.username);
+            continue;
           }
           role = result.data.user.role === "admin" ? "admin" : "user";
         } catch (error) {

@@ -88,6 +88,14 @@ type ClientItem = ManagedUserItem & {
   planStatus: "active" | "expired";
 };
 
+type SavedAccount = {
+  username: string;
+  role: "owner" | "admin" | "user";
+  remember: boolean;
+  expiresAt: number;
+  isActive: boolean;
+};
+
 const CLIENT_PLANS: { code: ClientPlanCode; label: string }[] = [
   { code: "24h", label: "24 horas" },
   { code: "7d", label: "7 dias" },
@@ -362,6 +370,15 @@ function App() {
   const [searchTerm, setSearchTerm] = useState("");
   const [toast, setToast] = useState("");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [savedAccounts, setSavedAccounts] = useState<SavedAccount[]>([]);
+  const [accountSwitcherOpen, setAccountSwitcherOpen] = useState(false);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [accountUsername, setAccountUsername] = useState("");
+  const [accountPassword, setAccountPassword] = useState("");
+  const [accountRemember, setAccountRemember] = useState(true);
+  const [accountError, setAccountError] = useState("");
+  const [accountSubmitting, setAccountSubmitting] = useState(false);
+  const [accountActionUsername, setAccountActionUsername] = useState("");
   const [selectedRequest, setSelectedRequest] = useState<TestRequest | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [confirmingApp, setConfirmingApp] = useState(false);
@@ -376,6 +393,7 @@ function App() {
 
   useEffect(() => {
     let cancelled = false;
+    void loadSavedAccounts(true);
     fetch("/api/auth/session", { credentials: "same-origin", cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) throw new Error("Sessão ausente.");
@@ -393,9 +411,11 @@ function App() {
         setProfile(savedProfile);
         setProfileDraft(savedProfile);
         setAuthState("authenticated");
+        void loadSavedAccounts(true);
       })
       .catch(() => {
         if (!cancelled) setAuthState("unauthenticated");
+        void loadSavedAccounts(true);
       });
     return () => { cancelled = true; };
   }, []);

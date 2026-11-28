@@ -1382,6 +1382,26 @@ function App() {
                 <div className="auth-security-note"><ShieldCheck size={15} /><span>Sua senha é protegida no servidor e armazenada com hash seguro.</span></div>
               </form>
             )}
+            {savedAccounts.length > 0 && (
+              <section className="saved-accounts-card">
+                <div className="saved-accounts-heading">
+                  <div><strong>Contas salvas neste dispositivo</strong><small>Continue sem digitar a senha novamente.</small></div>
+                  <span>{savedAccounts.length}/8</span>
+                </div>
+                <div className="saved-accounts-list">
+                  {savedAccounts.map((account) => (
+                    <div className="saved-account-row" key={account.username}>
+                      <button type="button" className="saved-account-select" disabled={Boolean(accountActionUsername)} onClick={() => void handleSwitchAccount(account.username)}>
+                        <span className="saved-account-avatar"><UserRound size={16} /></span>
+                        <span className="saved-account-copy"><strong>@{account.username}</strong><small>{account.role === "owner" ? "Proprietário" : account.role === "admin" ? "Administrador" : "Cliente"}</small></span>
+                        <span className="saved-account-open">{accountActionUsername === account.username ? <LoaderCircle className="spin" size={15} /> : <ArrowRight size={15} />}</span>
+                      </button>
+                      <button type="button" className="saved-account-remove" aria-label={"Remover @" + account.username} title="Remover conta salva" disabled={Boolean(accountActionUsername)} onClick={() => void handleRemoveSavedAccount(account.username)}><X size={14} /></button>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
             <div className="auth-card-bottom"><LockKeyhole size={12} /> CHAVE INTERNA · PERMISSÕES POR PERFIL</div>
           </section>
         </div>
@@ -1454,7 +1474,49 @@ function App() {
             <button className="icon-button auth-logout-button" onClick={() => void handleLogout()} aria-label="Sair da conta" title="Sair">
               <LogOut size={17} />
             </button>
-            <button type="button" className="topbar-profile-button" onClick={() => navigate("settings")} aria-label="Abrir meu perfil" title={profile.displayName}><ProfileAvatar profile={profile} className="topbar-avatar" /></button>
+            <div className="account-switcher">
+              <button
+                type="button"
+                className="topbar-account-trigger"
+                onClick={() => {
+                  setAccountSwitcherOpen((open) => !open);
+                  void loadSavedAccounts(true);
+                }}
+                aria-expanded={accountSwitcherOpen}
+                aria-label="Trocar ou adicionar conta"
+              >
+                <ProfileAvatar profile={profile} className="topbar-avatar" />
+                <span className="topbar-account-copy"><small>Conta ativa</small><strong>@{adminUsername}</strong></span>
+                <ChevronDown size={14} />
+              </button>
+              {accountSwitcherOpen && (
+                <div className="account-switcher-menu">
+                  <div className="account-switcher-menu-heading"><strong>Suas contas</strong><small>{savedAccounts.length} de 8 salvas neste dispositivo</small></div>
+                  <div className="account-switcher-list">
+                    {savedAccounts.map((account) => (
+                      <div className={"account-switcher-row" + (account.isActive ? " is-current" : "")} key={account.username}>
+                        <button type="button" className="account-switcher-select" disabled={Boolean(accountActionUsername) || account.isActive} onClick={() => void handleSwitchAccount(account.username)}>
+                          <span className="account-switcher-avatar"><UserRound size={15} /></span>
+                          <span className="account-switcher-user"><strong>@{account.username}</strong><small>{account.role === "owner" ? "Proprietário" : account.role === "admin" ? "Administrador" : "Cliente"}</small></span>
+                          {account.isActive ? <span className="account-current-pill">Ativa</span> : accountActionUsername === account.username ? <LoaderCircle className="spin" size={15} /> : <ArrowRight size={14} />}
+                        </button>
+                        <button type="button" className="account-switcher-remove" aria-label={"Remover @" + account.username} title="Remover conta deste dispositivo" disabled={Boolean(accountActionUsername)} onClick={() => void handleRemoveSavedAccount(account.username)}><X size={13} /></button>
+                      </div>
+                    ))}
+                  </div>
+                  <button type="button" className="account-switcher-add" disabled={savedAccounts.length >= 8} onClick={() => {
+                    setAccountSwitcherOpen(false);
+                    setAccountError("");
+                    setAccountUsername("");
+                    setAccountPassword("");
+                    setAccountRemember(true);
+                    setAccountModalOpen(true);
+                  }}><Plus size={15} /> Adicionar outra conta</button>
+                  {savedAccounts.length >= 8 && <small className="account-switcher-limit">Limite de 8 contas. Remova uma para adicionar outra.</small>}
+                  <button type="button" className="account-switcher-settings" onClick={() => { setAccountSwitcherOpen(false); navigate("settings"); }}><Settings2 size={14} /> Perfil e configurações</button>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 

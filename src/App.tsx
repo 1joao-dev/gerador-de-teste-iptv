@@ -379,6 +379,7 @@ function App() {
   const [accountError, setAccountError] = useState("");
   const [accountSubmitting, setAccountSubmitting] = useState(false);
   const [accountActionUsername, setAccountActionUsername] = useState("");
+  const [accountSessionVersion, setAccountSessionVersion] = useState(0);
   const [selectedRequest, setSelectedRequest] = useState<TestRequest | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [confirmingApp, setConfirmingApp] = useState(false);
@@ -431,7 +432,7 @@ function App() {
     }
     const interval = window.setInterval(() => { void checkWorkerHealth(true); }, 30_000);
     return () => window.clearInterval(interval);
-  }, [authState, userRole, isOwner]);
+  }, [authState, userRole, isOwner, accountSessionVersion]);
 
   useEffect(() => {
     if (!toast) return;
@@ -521,6 +522,7 @@ function App() {
     setProfile(savedProfile);
     setProfileDraft(savedProfile);
     setAuthState("authenticated");
+    setAccountSessionVersion((version) => version + 1);
     setPage("overview");
     setMobileMenuOpen(false);
     setAccountSwitcherOpen(false);

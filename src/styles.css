@@ -3237,3 +3237,23 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
     flex: 0 0 8px;
   }
 }
+
+
+/* Render each account's own saved profile photo in account lists */
+.account-switcher-avatar,
+.saved-account-avatar {
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.account-switcher-avatar img,
+.saved-account-avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  object-fit: cover;
+  object-position: center;
+  border-radius: inherit;
+}

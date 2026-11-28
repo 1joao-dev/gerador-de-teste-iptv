@@ -408,6 +408,9 @@ export class AuthStore {
       throw httpError(401, "Sessão inválida para acessar o perfil.");
     }
 
+    if (username === this.ownerUsername && actor.role !== "owner") {
+      throw httpError(403, "Apenas o proprietário pode acessar este perfil.");
+    }
     if (actor.role === "owner") {
       if (username !== this.ownerUsername) throw httpError(403, "Apenas o proprietário pode acessar este perfil.");
       return this.state.ownerProfile ? { ...this.state.ownerProfile } : null;
@@ -424,6 +427,9 @@ export class AuthStore {
     const username = normalizeUsername(actor?.username);
     if (!username || !["owner", "admin", "user"].includes(actor?.role)) {
       throw httpError(401, "Sessão inválida para salvar o perfil.");
+    }
+    if (username === this.ownerUsername && actor.role !== "owner") {
+      throw httpError(403, "Apenas o proprietário pode alterar este perfil.");
     }
     const nextProfile = normalizeProfile(profile, username, actor.role);
 

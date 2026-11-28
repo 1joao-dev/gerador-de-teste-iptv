@@ -82,6 +82,37 @@ function isPlanExpired(user, now = Date.now()) {
   return Boolean(user?.planExpiresAt && Date.parse(user.planExpiresAt) <= now);
 }
 
+const DEFAULT_PROFILE_ACCENT = "#8b6bfa";
+const MAX_PROFILE_AVATAR_LENGTH = 180_000;
+
+function normalizeProfile(profile, username, role) {
+  if (!profile || typeof profile !== "object" || Array.isArray(profile)) {
+    throw httpError(400, "Informe os dados do perfil.");
+  }
+
+  const displayName = typeof profile.displayName === "string"
+    ? profile.displayName.trim().slice(0, 40)
+    : username;
+  if (displayName.length < 2) throw httpError(400, "O nome do perfil precisa ter pelo menos 2 caracteres.");
+
+  const title = typeof profile.title === "string"
+    ? profile.title.trim().slice(0, 40)
+    : role === "user" ? "Usuário" : role === "owner" ? "Proprietário" : "Administrador";
+  const bio = typeof profile.bio === "string" ? profile.bio.trim().slice(0, 140) : "";
+  const accent = typeof profile.accent === "string" && /^#[0-9a-f]{6}$/i.test(profile.accent)
+    ? profile.accent
+    : DEFAULT_PROFILE_ACCENT;
+  const avatarDataUrl = typeof profile.avatarDataUrl === "string" ? profile.avatarDataUrl : "";
+  const avatarPrefix = "data:image/jpeg;base64,";
+  const avatarPayload = avatarDataUrl.startsWith(avatarPrefix) ? avatarDataUrl.slice(avatarPrefix.length) : "";
+  if (avatarDataUrl.length > MAX_PROFILE_AVATAR_LENGTH
+    || (avatarDataUrl && (!avatarPayload || !/^[A-Za-z0-9+/]+={0,2}$/.test(avatarPayload)))) {
+    throw httpError(400, "A foto do perfil é inválida ou excede o tamanho permitido. Escolha outra imagem.");
+  }
+
+  return { displayName, title, bio, accent, avatarDataUrl };
+}
+
 function getPlanExpiresAt(planCode, startAt = new Date()) {
   const days = CLIENT_PLAN_DURATIONS[planCode];
   return days === null ? null : new Date(startAt.getTime() + days * 24 * 60 * 60 * 1000).toISOString();
@@ -135,7 +166,7 @@ export class AuthStore {
     this.filePath = path.resolve(filePath);
     this.pepper = pepper;
     this.ownerUsername = normalizeUsername(ownerUsername);
-    this.state = { version: 1, users: [], keys: [], ownerCredentials: null };
+    this.state = { version: 1, users: [], keys: [], ownerCredentials: null, ownerProfile: null };
     this.loaded = false;
     this.queue = Promise.resolve();
   }
@@ -149,7 +180,7 @@ export class AuthStore {
       if (parsed?.version !== 1 || !Array.isArray(parsed.users) || !Array.isArray(parsed.keys)) {
         throw new Error("Formato do armazenamento de autenticação inválido.");
       }
-      this.state = { ...parsed, ownerCredentials: parsed.ownerCredentials || null };
+      this.state = { ...parsed, ownerCredentials: parsed.ownerCredentials || null, ownerProfile: parsed.ownerProfile || null };
     } catch (error) {
       if (error?.code !== "ENOENT") throw error;
       await this.persist();
@@ -370,6 +401,54 @@ export class AuthStore {
     return publicUser(user);
   }
 
+  async getProfile(actor) {
+    await this.init();
+    const username = normalizeUsername(actor?.username);
+    if (!username || !["owner", "admin", "user"].includes(actor?.role)) {
+      throw httpError(401, "Sessão inválida para acessar o perfil.");
+    }
+
+    if (username === this.ownerUsername && actor.role !== "owner") {
+      throw httpError(403, "Apenas o proprietário pode acessar este perfil.");
+    }
+    if (actor.role === "owner") {
+      if (username !== this.ownerUsername) throw httpError(403, "Apenas o proprietário pode acessar este perfil.");
+      return this.state.ownerProfile ? { ...this.state.ownerProfile } : null;
+    }
+
+    const user = this.state.users.find((item) => item.username === username);
+    if (!user || user.status !== "active") throw httpError(401, "Conta inativa ou sessão expirada.");
+    if (user.role !== actor.role) throw httpError(403, "A sessão não corresponde ao nível de acesso atual.");
+    return user.profile ? { ...user.profile } : null;
+  }
+
+  async saveProfile({ actor, profile }) {
+    await this.init();
+    const username = normalizeUsername(actor?.username);
+    if (!username || !["owner", "admin", "user"].includes(actor?.role)) {
+      throw httpError(401, "Sessão inválida para salvar o perfil.");
+    }
+    if (username === this.ownerUsername && actor.role !== "owner") {
+      throw httpError(403, "Apenas o proprietário pode alterar este perfil.");
+    }
+    const nextProfile = normalizeProfile(profile, username, actor.role);
+
+    return this.exclusive(async () => {
+      if (actor.role === "owner") {
+        if (username !== this.ownerUsername) throw httpError(403, "Apenas o proprietário pode alterar este perfil.");
+        this.state.ownerProfile = nextProfile;
+      } else {
+        const user = this.state.users.find((item) => item.username === username);
+        if (!user || user.status !== "active") throw httpError(401, "Conta inativa ou sessão expirada.");
+        if (user.role !== actor.role) throw httpError(403, "A sessão não corresponde ao nível de acesso atual.");
+        user.profile = nextProfile;
+      }
+
+      await this.persist();
+      return { ...nextProfile };
+    });
+  }
+
   async listAccessKeys() {
     await this.init();
     const now = Date.now();
@@ -398,7 +477,11 @@ export class AuthStore {
     await this.init();
     return [...this.state.users]
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .map(publicUser);
+      .map((user) => ({
+        ...publicUser(user),
+        avatarDataUrl: user.profile?.avatarDataUrl || "",
+        avatarAccent: user.profile?.accent || DEFAULT_PROFILE_ACCENT,
+      }));
   }
 
   async listClients() {
@@ -406,7 +489,11 @@ export class AuthStore {
     return [...this.state.users]
       .filter((user) => user.role === "user")
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .map(publicUser);
+      .map((user) => ({
+        ...publicUser(user),
+        avatarDataUrl: user.profile?.avatarDataUrl || "",
+        avatarAccent: user.profile?.accent || DEFAULT_PROFILE_ACCENT,
+      }));
   }
 
   async setClientPlan({ username, planCode, actor }) {

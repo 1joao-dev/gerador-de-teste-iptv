@@ -240,3 +240,85 @@ test("lifetime subscription never receives an expiration date", async (t) => {
   assert.equal(client.planExpiresAt, null);
   assert.equal(client.planStatus, "active");
 });
+
+
+test("user profile photos sync to the owner-only users list without leaking into login responses", async (t) => {
+  const store = await createStore(t);
+  const generated = await store.createAccessKey({
+    actor: { username: "1joaodev", role: "owner" },
+    expiresInDays: null,
+  });
+  await store.register({
+    username: "cliente-foto",
+    password: "SenhaForte123!",
+    accessKey: generated.key,
+  });
+
+  const profile = {
+    displayName: "Cliente Foto",
+    title: "Usuário",
+    bio: "Perfil do cliente",
+    accent: "#24b9d6",
+    avatarDataUrl: "data:image/jpeg;base64,SGVsbG8=",
+  };
+  const saved = await store.saveProfile({
+    actor: { username: "cliente-foto", role: "user" },
+    profile,
+  });
+
+  assert.equal(saved.avatarDataUrl, profile.avatarDataUrl);
+  assert.equal((await store.getProfile({ username: "cliente-foto", role: "user" })).displayName, "Cliente Foto");
+
+  const listed = (await store.listUsers()).find((item) => item.username === "cliente-foto");
+  assert.equal(listed.avatarDataUrl, profile.avatarDataUrl);
+  assert.equal(listed.avatarAccent, "#24b9d6");
+
+  const listedClient = (await store.listClients()).find((item) => item.username === "cliente-foto");
+  assert.equal(listedClient.avatarDataUrl, profile.avatarDataUrl);
+
+  const loginUser = await store.authenticate({ username: "cliente-foto", password: "SenhaForte123!" });
+  assert.equal(loginUser.avatarDataUrl, undefined);
+});
+
+test("profiles are isolated by account and cannot be saved for another account", async (t) => {
+  const store = await createStore(t);
+  const generated = await store.createAccessKey({
+    actor: { username: "1joaodev", role: "owner" },
+    expiresInDays: null,
+  });
+  await store.register({ username: "cliente-a", password: "SenhaForte123!", accessKey: generated.key });
+
+  const profile = {
+    displayName: "Cliente A",
+    title: "Usuário",
+    bio: "",
+    accent: "#8b6bfa",
+    avatarDataUrl: "",
+  };
+  await assert.rejects(
+    store.saveProfile({ actor: { username: "cliente-b", role: "user" }, profile }),
+    /Conta inativa/,
+  );
+  await assert.rejects(
+    store.getProfile({ username: "1joaodev", role: "admin" }),
+    /Apenas o proprietário/,
+  );
+  await assert.rejects(
+    store.saveProfile({ actor: { username: "cliente-a", role: "user" }, profile: { ...profile, avatarDataUrl: "https://example.com/photo.jpg" } }),
+    /foto do perfil é inválida/,
+  );
+});
+
+test("owner profile can be synced separately from customer profiles", async (t) => {
+  const store = await createStore(t);
+  const profile = {
+    displayName: "João | Dev",
+    title: "Proprietário",
+    bio: "Dono do IPTV Flow",
+    accent: "#8b6bfa",
+    avatarDataUrl: "data:image/jpeg;base64,SGVsbG8=",
+  };
+  await store.saveProfile({ actor: { username: "1joaodev", role: "owner" }, profile });
+  assert.equal((await store.getProfile({ username: "1joaodev", role: "owner" })).avatarDataUrl, profile.avatarDataUrl);
+  assert.equal((await store.listUsers()).length, 0);
+});

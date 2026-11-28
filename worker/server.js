@@ -181,7 +181,7 @@ app.use(cors({
   methods: ["GET", "POST", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization"],
 }));
-app.use(express.json({ limit: "12kb" }));
+app.use(express.json({ limit: "256kb" }));
 app.use(rateLimit({
   windowMs: 60_000,
   max: 30,
@@ -275,6 +275,31 @@ app.post("/api/auth/validate", async (req, res) => {
     return res.status(200).json({ authenticated: true, user });
   } catch {
     return res.status(503).json({ message: "Não foi possível validar a sessão." });
+  }
+});
+
+app.get("/api/auth/profile", async (req, res) => {
+  try {
+    const profile = await authStore.getProfile(requestIdentity(req));
+    return res.json({ profile });
+  } catch (error) {
+    return res.status(error?.statusCode || 500).json({
+      message: error?.message || "Não foi possível carregar o perfil.",
+    });
+  }
+});
+
+app.post("/api/auth/profile", async (req, res) => {
+  try {
+    const profile = await authStore.saveProfile({
+      actor: requestIdentity(req),
+      profile: req.body,
+    });
+    return res.json({ profile });
+  } catch (error) {
+    return res.status(error?.statusCode || 500).json({
+      message: error?.message || "Não foi possível salvar o perfil.",
+    });
   }
 });
 

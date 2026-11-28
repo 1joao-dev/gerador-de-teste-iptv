@@ -626,6 +626,7 @@ function App() {
       setAccountSwitcherOpen(false);
       if (wasActive) {
         if (remaining.length > 0) {
+          setAccountActionUsername("");
           await handleSwitchAccount(remaining[0].username);
         } else {
           clearAccountWorkspace();
@@ -660,16 +661,9 @@ function App() {
       if (!response.ok) throw new Error(result.message || "Não foi possível autenticar.");
       const username = result.user?.username || loginUsername.trim() || "admin";
       saveRememberedUsername(username, rememberLogin);
-      const isOwnerAccount = result.user?.role === "owner";
-      const role = result.user?.role === "user" ? "user" : "admin";
-      setAdminUsername(username);
-      setIsOwner(isOwnerAccount);
-      setUserRole(role);
-      const savedProfile = readAdminProfile(username, role);
-      setProfile(savedProfile);
-      setProfileDraft(savedProfile);
+      applyAuthenticatedUser(username, result.user?.role === "owner" ? "owner" : result.user?.role === "admin" ? "admin" : "user");
       setLoginPassword("");
-      setAuthState("authenticated");
+      await loadSavedAccounts(true);
     } catch (error) {
       setLoginError(error instanceof Error ? error.message : "Falha ao entrar. Tente novamente.");
     } finally {
@@ -710,20 +704,14 @@ function App() {
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.message || "Não foi possível criar a conta.");
       const username = result.user?.username || registerUsername.trim().toLowerCase();
-      const role = "user";
-      setAdminUsername(username);
-      setIsOwner(false);
-      setUserRole(role);
-      const savedProfile = readAdminProfile(username, role);
-      setProfile(savedProfile);
-      setProfileDraft(savedProfile);
+      applyAuthenticatedUser(username, "user");
       setRegisterPassword("");
       setRegisterPasswordConfirm("");
       setPasswordCurrent("");
       setPasswordNew("");
       setPasswordConfirm("");
       setRegisterLicenseKey("");
-      setAuthState("authenticated");
+      await loadSavedAccounts(true);
     } catch (error) {
       setLoginError(error instanceof Error ? error.message : "Falha ao criar conta. Tente novamente.");
     } finally {
@@ -787,6 +775,7 @@ function App() {
         cache: "no-store",
       });
     } finally {
+      await loadSavedAccounts(true);
       setRequests([]);
       setSelectedRequest(null);
       setFlowRequest(null);

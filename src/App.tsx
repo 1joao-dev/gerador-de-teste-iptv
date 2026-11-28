@@ -577,8 +577,8 @@ function App() {
     }
   }
 
-  async function handleSwitchAccount(username: string) {
-    if (!username || accountActionUsername) return;
+  async function handleSwitchAccount(username: string, force = false) {
+    if (!username || (accountActionUsername && !force)) return;
     if (username === adminUsername && authState === "authenticated") {
       setAccountSwitcherOpen(false);
       return;
@@ -628,8 +628,7 @@ function App() {
       setAccountSwitcherOpen(false);
       if (wasActive) {
         if (remaining.length > 0) {
-          setAccountActionUsername("");
-          await handleSwitchAccount(remaining[0].username);
+          await handleSwitchAccount(remaining[0].username, true);
         } else {
           clearAccountWorkspace();
           setAuthState("unauthenticated");

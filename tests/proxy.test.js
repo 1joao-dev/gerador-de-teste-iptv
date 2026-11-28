@@ -113,6 +113,31 @@ test("proxy forwards only allowed routes and keeps the worker token server-side"
   assert.equal(forwarded.options.method, "POST");
   assert.deepEqual(JSON.parse(forwarded.options.body), { message: "João" });
 
+  const profileGet = mockResponse();
+  await handler({
+    method: "GET",
+    query: { path: "/api/auth/profile" },
+    headers: { cookie: "__Host-iptvflow_admin=" + token },
+  }, profileGet);
+  assert.equal(profileGet.statusCode, 200);
+  assert.equal(forwarded.url, "https://worker.example/api/auth/profile");
+
+  const profilePost = mockResponse();
+  const profile = { displayName: "Cliente 01", avatarDataUrl: "data:image/jpeg;base64,SGVsbG8=" };
+  await handler({
+    method: "POST",
+    query: { path: "/api/auth/profile" },
+    headers: {
+      cookie: "__Host-iptvflow_admin=" + token,
+      origin: "https://app.example",
+      host: "app.example",
+    },
+    body: profile,
+  }, profilePost);
+  assert.equal(profilePost.statusCode, 200);
+  assert.equal(forwarded.url, "https://worker.example/api/auth/profile");
+  assert.deepEqual(JSON.parse(forwarded.options.body), profile);
+
   const blocked = mockResponse();
   await handler({
     method: "GET",

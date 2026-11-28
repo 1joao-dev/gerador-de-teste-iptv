@@ -127,3 +127,10 @@ Planos temporários vencidos bloqueiam novos logins e o uso do sistema até que 
 ## Lembrar login
 
 A tela de entrada oferece a opção **Lembrar login**. Quando marcada, o cookie de sessão seguro permanece válido por até 30 dias neste dispositivo. O navegador guarda somente o nome de usuário para preencher o campo na próxima visita; a senha nunca é armazenada localmente. Sem a opção, a sessão continua com validade de 4 horas.
+
+
+## Múltiplas contas no mesmo dispositivo
+
+O IPTV Flow permite manter até 8 contas conectadas no mesmo navegador. Cada conta recebe um cookie de sessão próprio, assinado e `HttpOnly`, `Secure` e `SameSite=Strict`. O cookie de conta não é acessível ao JavaScript e nenhuma senha é armazenada no navegador.
+
+No seletor de contas, o usuário pode alternar para uma sessão salva, adicionar outra conta informando suas credenciais uma única vez ou remover uma conta deste dispositivo. O botão de sair encerra somente a sessão da conta atual; as demais contas salvas permanecem disponíveis. Ao adicionar uma conta, é possível manter a sessão por 30 dias ou usar a duração padrão de 4 horas.

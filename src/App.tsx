@@ -444,10 +444,7 @@ function App() {
 
     const syncProfile = async () => {
       try {
-        const response = await fetch("/api/auth/profile", {
-          credentials: "same-origin",
-          cache: "no-store",
-        });
+        const response = await apiRequest("/api/auth/profile");
         if (!response.ok) return;
         const result = await response.json().catch(() => ({}));
 
@@ -462,12 +459,9 @@ function App() {
 
         // Migrate an existing profile from this device the first time server sync is enabled.
         if (localProfileRaw) {
-          const saveResponse = await fetch("/api/auth/profile", {
+          const saveResponse = await apiRequest("/api/auth/profile", {
             method: "POST",
-            credentials: "same-origin",
-            headers: { "Content-Type": "application/json" },
             body: JSON.stringify(localProfile),
-            cache: "no-store",
           });
           if (!saveResponse.ok) return;
           const saved = await saveResponse.json().catch(() => ({}));
@@ -912,12 +906,9 @@ function App() {
   }
 
   async function saveProfileToServer(nextProfile: AdminProfile): Promise<AdminProfile> {
-    const response = await fetch("/api/auth/profile", {
+    const response = await apiRequest("/api/auth/profile", {
       method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(nextProfile),
-      cache: "no-store",
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.message || "Não foi possível sincronizar o perfil.");

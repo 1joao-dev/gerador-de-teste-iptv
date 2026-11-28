@@ -6,6 +6,8 @@ import {
   getAdminUsername,
   isAuthConfigured,
   isSameOriginRequest,
+  listStoredAccountSessions,
+  MAX_STORED_ACCOUNT_SESSIONS,
   loginRateLimit,
   recordLoginFailure,
   setAdminSessionCookie,
@@ -89,6 +91,10 @@ export default async function handler(req, res) {
   }
 
   clearLoginFailures(req);
+  const storedAccounts = listStoredAccountSessions(req);
+  if (!storedAccounts.some((item) => item.username === username) && storedAccounts.length >= MAX_STORED_ACCOUNT_SESSIONS) {
+    return res.status(409).json({ message: "Você já tem 8 contas salvas neste dispositivo. Remova uma conta antes de adicionar outra." });
+  }
   try {
     const token = createUserSession(username, role, rememberMe);
     setAdminSessionCookie(res, token, rememberMe);

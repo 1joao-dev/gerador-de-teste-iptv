@@ -1393,7 +1393,7 @@ function App() {
                   {savedAccounts.map((account) => (
                     <div className="saved-account-row" key={account.username}>
                       <button type="button" className="saved-account-select" disabled={Boolean(accountActionUsername)} onClick={() => void handleSwitchAccount(account.username)}>
-                        <span className="saved-account-avatar"><UserRound size={16} /></span>
+                        <ProfileAvatar profile={readAdminProfile(account.username, account.role === "user" ? "user" : "admin")} className="saved-account-avatar" />
                         <span className="saved-account-copy"><strong>@{account.username}</strong><small>{account.role === "owner" ? "Proprietário" : account.role === "admin" ? "Administrador" : "Cliente"}</small></span>
                         <span className="saved-account-open">{accountActionUsername === account.username ? <LoaderCircle className="spin" size={15} /> : <ArrowRight size={15} />}</span>
                       </button>
@@ -1497,7 +1497,7 @@ function App() {
                     {savedAccounts.map((account) => (
                       <div className={"account-switcher-row" + (account.isActive ? " is-current" : "")} key={account.username}>
                         <button type="button" className="account-switcher-select" disabled={Boolean(accountActionUsername) || account.isActive} onClick={() => void handleSwitchAccount(account.username)}>
-                          <span className="account-switcher-avatar"><UserRound size={15} /></span>
+                          <ProfileAvatar profile={readAdminProfile(account.username, account.role === "user" ? "user" : "admin")} className="account-switcher-avatar" />
                           <span className="account-switcher-user"><strong>@{account.username}</strong><small>{account.role === "owner" ? "Proprietário" : account.role === "admin" ? "Administrador" : "Cliente"}</small></span>
                           {account.isActive ? <span className="account-current-pill">Ativa</span> : accountActionUsername === account.username ? <LoaderCircle className="spin" size={15} /> : <ArrowRight size={14} />}
                         </button>

@@ -494,6 +494,155 @@ function App() {
     });
   }
 
+  async function loadSavedAccounts(silent = true): Promise<SavedAccount[]> {
+    try {
+      const response = await fetch("/api/auth/accounts", {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || "Não foi possível carregar as contas salvas.");
+      const items = Array.isArray(result.items) ? result.items as SavedAccount[] : [];
+      setSavedAccounts(items);
+      return items;
+    } catch (error) {
+      if (!silent) setToast(error instanceof Error ? error.message : "Falha ao carregar as contas salvas.");
+      return savedAccounts;
+    }
+  }
+
+  function applyAuthenticatedUser(username: string, role: "owner" | "admin" | "user") {
+    const isOwnerAccount = role === "owner";
+    const normalizedRole = role === "user" ? "user" : "admin";
+    setAdminUsername(username);
+    setIsOwner(isOwnerAccount);
+    setUserRole(normalizedRole);
+    const savedProfile = readAdminProfile(username, normalizedRole);
+    setProfile(savedProfile);
+    setProfileDraft(savedProfile);
+    setAuthState("authenticated");
+    setPage("overview");
+    setMobileMenuOpen(false);
+    setAccountSwitcherOpen(false);
+  }
+
+  function clearAccountWorkspace() {
+    setRequests([]);
+    setSelectedRequest(null);
+    setFlowRequest(null);
+    setFlowStage("form");
+    setAccessKeys([]);
+    setManagedUsers([]);
+    setClients([]);
+    setClientPlanDrafts({});
+    setGeneratedKey("");
+    setSearchTerm("");
+  }
+
+  async function handleAddAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (accountSubmitting || !accountUsername.trim() || !accountPassword) return;
+    setAccountSubmitting(true);
+    setAccountError("");
+    try {
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: accountUsername.trim(),
+          password: accountPassword,
+          rememberMe: accountRemember,
+        }),
+        cache: "no-store",
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || result.authenticated !== true || !result.user) {
+        throw new Error(result.message || "Não foi possível adicionar esta conta.");
+      }
+      clearAccountWorkspace();
+      applyAuthenticatedUser(result.user.username, result.user.role);
+      setAccountModalOpen(false);
+      setAccountUsername("");
+      setAccountPassword("");
+      setAccountError("");
+      await loadSavedAccounts(true);
+      setToast("Conta @" + result.user.username + " adicionada e selecionada.");
+    } catch (error) {
+      setAccountError(error instanceof Error ? error.message : "Falha ao adicionar a conta.");
+    } finally {
+      setAccountSubmitting(false);
+    }
+  }
+
+  async function handleSwitchAccount(username: string) {
+    if (!username || accountActionUsername) return;
+    if (username === adminUsername && authState === "authenticated") {
+      setAccountSwitcherOpen(false);
+      return;
+    }
+    setAccountActionUsername(username);
+    try {
+      const response = await fetch("/api/auth/switch-account", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username }),
+        cache: "no-store",
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || result.authenticated !== true || !result.user) {
+        throw new Error(result.message || "Não foi possível alternar para esta conta.");
+      }
+      clearAccountWorkspace();
+      setAuthState("checking");
+      applyAuthenticatedUser(result.user.username, result.user.role);
+      setAccountSwitcherOpen(false);
+      await loadSavedAccounts(true);
+      setToast("Agora você está usando @" + result.user.username + ".");
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Falha ao alternar de conta.");
+      await loadSavedAccounts(true);
+    } finally {
+      setAccountActionUsername("");
+    }
+  }
+
+  async function handleRemoveSavedAccount(username: string) {
+    if (!username || accountActionUsername) return;
+    const wasActive = authState === "authenticated" && username === adminUsername;
+    setAccountActionUsername(username);
+    try {
+      const response = await fetch("/api/auth/accounts", {
+        method: "DELETE",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username }),
+        cache: "no-store",
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || "Não foi possível remover esta conta.");
+      const remaining = await loadSavedAccounts(true);
+      setAccountSwitcherOpen(false);
+      if (wasActive) {
+        if (remaining.length > 0) {
+          await handleSwitchAccount(remaining[0].username);
+        } else {
+          clearAccountWorkspace();
+          setAuthState("unauthenticated");
+          setIsOwner(false);
+          setUserRole("admin");
+        }
+      } else {
+        setToast("Conta @" + username + " removida deste dispositivo.");
+      }
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Falha ao remover a conta.");
+    } finally {
+      setAccountActionUsername("");
+    }
+  }
+
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (loginSubmitting) return;

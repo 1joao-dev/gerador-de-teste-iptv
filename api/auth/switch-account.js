@@ -32,12 +32,16 @@ export default async function handler(req, res) {
         method: "POST",
         body: { username },
       });
-      if (result.status === 401 || result.data?.authenticated !== true || !result.data?.user) {
+      if (result.status === 401) {
         clearAccountSessionCookie(res, username);
         return res.status(401).json({ message: "Esta conta foi desativada ou seu plano expirou. Entre novamente ou renove o acesso." });
       }
       if (result.status !== 200) {
         return res.status(result.status).json({ message: result.data?.message || "Não foi possível validar esta conta." });
+      }
+      if (result.data?.authenticated !== true || !result.data?.user) {
+        clearAccountSessionCookie(res, username);
+        return res.status(401).json({ message: "Esta conta foi desativada ou seu plano expirou. Entre novamente ou renove o acesso." });
       }
       role = result.data.user.role === "admin" ? "admin" : "user";
     } catch (error) {

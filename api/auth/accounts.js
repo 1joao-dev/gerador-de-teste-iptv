@@ -3,7 +3,6 @@ import {
   clearUserSessionCookies,
   createUserSession,
   getAdminUsername,
-  getActiveSessionToken,
   listStoredAccountSessions,
   setAccountSessionCookie,
   setAdminSessionCookie,
@@ -18,7 +17,6 @@ export default async function handler(req, res) {
 
   if (req.method === "GET") {
     const activeSession = verifyUserSession(req);
-    const activeToken = getActiveSessionToken(req);
     const sessions = listStoredAccountSessions(req);
     const items = [];
 

@@ -80,6 +80,8 @@ type ManagedUserItem = {
   status: "active" | "disabled";
   createdAt: string;
   lastLoginAt: string | null;
+  avatarDataUrl?: string;
+  avatarAccent?: string;
 };
 
 type ClientItem = ManagedUserItem & {
@@ -132,6 +134,23 @@ function clientPlanLabel(code?: string): string {
 }
 
 const PROFILE_STORAGE_KEY = "iptvflow.admin-profile.v1";
+
+function getProfileStorageKey(username: string) {
+  return username.toLowerCase() === "1joaodev"
+    ? PROFILE_STORAGE_KEY
+    : PROFILE_STORAGE_KEY + "." + username.toLowerCase();
+}
+
+function createDefaultAdminProfile(username = "1joaodev", role: "admin" | "user" = "admin"): AdminProfile {
+  const isOwnerAccount = username.toLowerCase() === "1joaodev";
+  return {
+    ...DEFAULT_ADMIN_PROFILE,
+    displayName: isOwnerAccount ? DEFAULT_ADMIN_PROFILE.displayName : username,
+    title: role === "admin" ? (isOwnerAccount ? "Proprietário" : "Administrador") : "Usuário",
+    bio: role === "admin" ? DEFAULT_ADMIN_PROFILE.bio : "",
+    avatarDataUrl: "",
+  };
+}
 
 function getPasswordPolicy(password: string) {
   const checks = {
@@ -225,16 +244,8 @@ function getProfileInitials(name: string) {
 
 function readAdminProfile(username = "1joaodev", role: "admin" | "user" = "admin"): AdminProfile {
   try {
-    const storageKey = username.toLowerCase() === "1joaodev" ? PROFILE_STORAGE_KEY : PROFILE_STORAGE_KEY + "." + username.toLowerCase();
-    const raw = window.localStorage.getItem(storageKey);
-    if (!raw) {
-      return {
-        ...DEFAULT_ADMIN_PROFILE,
-        displayName: username.toLowerCase() === "1joaodev" ? DEFAULT_ADMIN_PROFILE.displayName : username,
-        title: role === "admin" ? (username.toLowerCase() === "1joaodev" ? "Proprietário" : "Administrador") : "Usuário",
-        bio: role === "admin" ? DEFAULT_ADMIN_PROFILE.bio : "",
-      };
-    }
+    const raw = window.localStorage.getItem(getProfileStorageKey(username));
+    if (!raw) return createDefaultAdminProfile(username, role);
     const saved = JSON.parse(raw) as Partial<AdminProfile>;
     const accent = PROFILE_ACCENTS.some((item) => item.value === saved.accent)
       ? saved.accent as string
@@ -252,7 +263,7 @@ function readAdminProfile(username = "1joaodev", role: "admin" | "user" = "admin
       avatarDataUrl,
     };
   } catch {
-    return DEFAULT_ADMIN_PROFILE;
+    return createDefaultAdminProfile(username, role);
   }
 }
 
@@ -356,6 +367,7 @@ function App() {
   const [rememberLogin, setRememberLogin] = useState(() => Boolean(readRememberedUsername()));
   const [profile, setProfile] = useState<AdminProfile>(() => readAdminProfile());
   const [profileDraft, setProfileDraft] = useState<AdminProfile>(() => readAdminProfile());
+  const [profileSaving, setProfileSaving] = useState(false);
   const [loginPassword, setLoginPassword] = useState("");
   const [registerUsername, setRegisterUsername] = useState("");
   const [registerLicenseKey, setRegisterLicenseKey] = useState("");
@@ -423,6 +435,61 @@ function App() {
 
   useEffect(() => {
     if (authState !== "authenticated") return;
+    let cancelled = false;
+    const username = adminUsername;
+    const role = userRole;
+    const storageKey = getProfileStorageKey(username);
+    const localProfileRaw = window.localStorage.getItem(storageKey);
+    const localProfile = readAdminProfile(username, role);
+
+    const syncProfile = async () => {
+      try {
+        const response = await fetch("/api/auth/profile", {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (!response.ok) return;
+        const result = await response.json().catch(() => ({}));
+
+        if (result.profile && typeof result.profile === "object") {
+          const remoteProfile = result.profile as AdminProfile;
+          if (cancelled) return;
+          window.localStorage.setItem(storageKey, JSON.stringify(remoteProfile));
+          setProfile(remoteProfile);
+          setProfileDraft(remoteProfile);
+          return;
+        }
+
+        // Migrate an existing profile from this device the first time server sync is enabled.
+        if (localProfileRaw) {
+          const saveResponse = await fetch("/api/auth/profile", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(localProfile),
+            cache: "no-store",
+          });
+          if (!saveResponse.ok) return;
+          const saved = await saveResponse.json().catch(() => ({}));
+          const migratedProfile = saved.profile && typeof saved.profile === "object"
+            ? saved.profile as AdminProfile
+            : localProfile;
+          if (cancelled) return;
+          window.localStorage.setItem(storageKey, JSON.stringify(migratedProfile));
+          setProfile(migratedProfile);
+          setProfileDraft(migratedProfile);
+        }
+      } catch {
+        // O perfil local continua disponível se o worker estiver temporariamente offline.
+      }
+    };
+
+    void syncProfile();
+    return () => { cancelled = true; };
+  }, [authState, adminUsername, userRole, accountSessionVersion]);
+
+  useEffect(() => {
+    if (authState !== "authenticated") return;
     void checkWorkerHealth(true);
     void refreshHistory(true);
     if (userRole === "admin") {
@@ -433,6 +500,12 @@ function App() {
     const interval = window.setInterval(() => { void checkWorkerHealth(true); }, 30_000);
     return () => window.clearInterval(interval);
   }, [authState, userRole, isOwner, accountSessionVersion]);
+
+  useEffect(() => {
+    if (authState === "authenticated" && isOwner && page === "access") {
+      void loadManagedUsers(true);
+    }
+  }, [authState, isOwner, page, accountSessionVersion]);
 
   useEffect(() => {
     if (!toast) return;
@@ -819,7 +892,7 @@ function App() {
       const image = new Image();
       image.onload = () => {
         const canvas = document.createElement("canvas");
-        const scale = Math.min(1, 320 / Math.max(image.width, image.height));
+        const scale = Math.min(1, 160 / Math.max(image.width, image.height));
         canvas.width = Math.max(1, Math.round(image.width * scale));
         canvas.height = Math.max(1, Math.round(image.height * scale));
         const context = canvas.getContext("2d");
@@ -828,7 +901,7 @@ function App() {
           return;
         }
         context.drawImage(image, 0, 0, canvas.width, canvas.height);
-        setProfileDraft((current) => ({ ...current, avatarDataUrl: canvas.toDataURL("image/jpeg", 0.82) }));
+        setProfileDraft((current) => ({ ...current, avatarDataUrl: canvas.toDataURL("image/jpeg", 0.74) }));
         setToast("Foto carregada. Salve o perfil para aplicar.");
       };
       image.onerror = () => setToast("Não foi possível abrir esta imagem.");
@@ -838,8 +911,22 @@ function App() {
     reader.readAsDataURL(file);
   }
 
-  function saveProfile(event: FormEvent<HTMLFormElement>) {
+  async function saveProfileToServer(nextProfile: AdminProfile): Promise<AdminProfile> {
+    const response = await fetch("/api/auth/profile", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(nextProfile),
+      cache: "no-store",
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.message || "Não foi possível sincronizar o perfil.");
+    return result.profile && typeof result.profile === "object" ? result.profile as AdminProfile : nextProfile;
+  }
+
+  async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (profileSaving) return;
     const nextProfile: AdminProfile = {
       ...profileDraft,
       displayName: profileDraft.displayName.trim().slice(0, 40),
@@ -850,27 +937,51 @@ function App() {
       setToast("Informe um nome de exibição com pelo menos 2 caracteres.");
       return;
     }
+
+    setProfileSaving(true);
+    const storageKey = getProfileStorageKey(adminUsername);
     try {
-      const storageKey = adminUsername.toLowerCase() === "1joaodev" ? PROFILE_STORAGE_KEY : PROFILE_STORAGE_KEY + "." + adminUsername.toLowerCase();
-      window.localStorage.setItem(storageKey, JSON.stringify(nextProfile));
-      setProfile(nextProfile);
-      setProfileDraft(nextProfile);
-      setToast("Perfil atualizado com sucesso.");
-    } catch {
-      setToast("Não foi possível salvar. Libere espaço no armazenamento deste navegador e tente novamente.");
+      const savedProfile = await saveProfileToServer(nextProfile);
+      window.localStorage.setItem(storageKey, JSON.stringify(savedProfile));
+      setProfile(savedProfile);
+      setProfileDraft(savedProfile);
+      setToast("Perfil atualizado e sincronizado com sua conta.");
+    } catch (error) {
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(nextProfile));
+        setProfile(nextProfile);
+        setProfileDraft(nextProfile);
+        setToast("Perfil salvo neste aparelho, mas não foi sincronizado. " + (error instanceof Error ? error.message : "Verifique a conexão."));
+      } catch {
+        setToast("Não foi possível salvar o perfil. Libere espaço no navegador e tente novamente.");
+      }
+    } finally {
+      setProfileSaving(false);
     }
   }
 
-  function resetProfile() {
+  async function resetProfile() {
+    if (profileSaving) return;
+    const restoredProfile = createDefaultAdminProfile(adminUsername, userRole);
+    const storageKey = getProfileStorageKey(adminUsername);
+    setProfileSaving(true);
     try {
-      const storageKey = adminUsername.toLowerCase() === "1joaodev" ? PROFILE_STORAGE_KEY : PROFILE_STORAGE_KEY + "." + adminUsername.toLowerCase();
-      window.localStorage.removeItem(storageKey);
-      const restoredProfile = readAdminProfile(adminUsername, userRole);
-      setProfile(restoredProfile);
-      setProfileDraft(restoredProfile);
-      setToast("Perfil restaurado para o padrão.");
+      const savedProfile = await saveProfileToServer(restoredProfile);
+      window.localStorage.setItem(storageKey, JSON.stringify(savedProfile));
+      setProfile(savedProfile);
+      setProfileDraft(savedProfile);
+      setToast("Perfil restaurado e sincronizado com sua conta.");
     } catch {
-      setToast("Não foi possível restaurar o perfil neste navegador.");
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(restoredProfile));
+        setProfile(restoredProfile);
+        setProfileDraft(restoredProfile);
+        setToast("Perfil restaurado neste aparelho, mas não foi possível sincronizar.");
+      } catch {
+        setToast("Não foi possível restaurar o perfil neste navegador.");
+      }
+    } finally {
+      setProfileSaving(false);
     }
   }
 
@@ -1748,7 +1859,16 @@ function App() {
                     {clients.map((item) => (
                       <article className="client-row" key={item.username}>
                         <div className="client-identity">
-                          <div className="access-user-avatar"><UserRound size={17} /></div>
+                          <ProfileAvatar
+                            profile={{
+                              ...DEFAULT_ADMIN_PROFILE,
+                              displayName: item.username,
+                              title: item.role === "admin" ? "Administrador" : "Usuário",
+                              accent: item.avatarAccent || DEFAULT_ADMIN_PROFILE.accent,
+                              avatarDataUrl: item.avatarDataUrl || "",
+                            }}
+                            className="access-user-avatar"
+                          />
                           <div className="client-identity-copy">
                             <strong>@{item.username}</strong>
                             <small>Cadastro em {new Date(item.createdAt).toLocaleDateString("pt-BR")}</small>
@@ -1890,12 +2010,12 @@ function App() {
                     </div>
                     <div className="profile-editor-actions">
                       <button className="secondary-button" type="button" onClick={() => setProfileDraft(profile)}>Descartar alterações</button>
-                      <button className="secondary-button" type="button" onClick={resetProfile}>Restaurar padrão</button>
+                      <button className="secondary-button" type="button" onClick={() => void resetProfile()} disabled={profileSaving}>Restaurar padrão</button>
                       {profileDraft.avatarDataUrl && <button className="secondary-button profile-remove-photo" type="button" onClick={() => setProfileDraft((current) => ({ ...current, avatarDataUrl: "" }))}><Trash2 size={14} /> Remover foto</button>}
-                      <button className="primary-button" type="submit"><Check size={15} /> Salvar perfil</button>
+                      <button className="primary-button" type="submit" disabled={profileSaving}>{profileSaving ? <LoaderCircle className="spin" size={15} /> : <Check size={15} />} {profileSaving ? "Salvando..." : "Salvar perfil"}</button>
                     </div>
                   </form>
-                  <div className="profile-storage-note"><ShieldCheck size={14} /><span>As personalizações ficam salvas neste navegador e neste dispositivo. Sua senha é gerenciada pelo serviço de autenticação.</span></div>
+                  <div className="profile-storage-note"><ShieldCheck size={14} /><span>Foto e personalizações sincronizadas com sua conta para aparecerem também aos administradores. Sua senha é gerenciada pelo serviço de autenticação.</span></div>
                 </section>
 
                 <section className="panel settings-panel password-settings-panel">

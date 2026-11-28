@@ -1,4 +1,4 @@
-import { clearAdminSessionCookie, isSameOriginRequest } from "../../lib/admin-auth.js";
+import { clearAdminSessionCookie, clearUserSessionCookies, isSameOriginRequest, verifyUserSession } from "../../lib/admin-auth.js";
 
 export default function handler(req, res) {
   res.setHeader("Cache-Control", "no-store, max-age=0");
@@ -9,6 +9,8 @@ export default function handler(req, res) {
   if (!isSameOriginRequest(req)) {
     return res.status(403).json({ message: "Origem da requisição não autorizada." });
   }
-  clearAdminSessionCookie(res);
+  const session = verifyUserSession(req);
+  if (session) clearUserSessionCookies(res, session.username);
+  else clearAdminSessionCookie(res);
   return res.status(200).json({ authenticated: false });
 }

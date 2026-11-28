@@ -3096,13 +3096,144 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
     display: none;
   }
   .account-switcher-menu {
-    right: -44px;
-    width: min(320px, calc(100vw - 20px));
+    right: 0;
+    left: auto;
+    width: min(320px, calc(100vw - 24px));
+    max-width: calc(100vw - 24px);
+    box-sizing: border-box;
   }
   .account-modal {
     padding: 22px 18px;
   }
   .saved-accounts-card {
     padding: 12px;
+  }
+}
+
+
+/* Final mobile header and account-menu overflow fix */
+@media (max-width: 680px) {
+  .topbar {
+    position: sticky;
+    z-index: 60;
+    display: flex;
+    gap: 8px;
+    overflow: visible;
+    padding-right: 12px;
+    padding-left: 12px;
+  }
+
+  .topbar-left {
+    display: flex;
+    min-width: 0;
+    flex: 1 1 auto;
+    gap: 8px;
+    overflow: visible;
+  }
+
+  .breadcrumb {
+    min-width: 0;
+    flex: 1 1 auto;
+    gap: 5px;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  /* Keep the current page name; the workspace prefix wastes scarce phone width. */
+  .breadcrumb > span,
+  .breadcrumb > svg {
+    display: none;
+  }
+
+  .breadcrumb strong {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .topbar-actions {
+    display: flex;
+    min-width: 0;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+    overflow: visible;
+  }
+
+  .topbar-actions .icon-button {
+    width: 32px;
+    height: 32px;
+    flex: 0 0 32px;
+  }
+
+  .connection-indicator {
+    min-width: 0;
+    max-width: 94px;
+    min-height: 27px;
+    flex: 0 1 auto;
+    gap: 5px;
+    overflow: hidden;
+    padding: 0 6px;
+    font-size: 7px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .topbar-account-trigger {
+    min-height: 36px;
+    gap: 4px;
+    padding: 3px 6px 3px 4px;
+  }
+
+  .topbar-account-trigger .topbar-avatar {
+    width: 29px;
+    height: 29px;
+    min-width: 29px;
+    min-height: 29px;
+    flex: 0 0 29px;
+  }
+
+  .account-switcher {
+    min-width: 0;
+    flex: 0 0 auto;
+    overflow: visible;
+  }
+
+  .account-switcher-menu {
+    position: absolute;
+    z-index: 120;
+    top: calc(100% + 8px);
+    right: 0;
+    left: auto;
+    width: min(320px, calc(100vw - 24px));
+    max-width: calc(100vw - 24px);
+    box-sizing: border-box;
+    transform: none;
+  }
+}
+
+@media (max-width: 420px) {
+  /* Use a small status light instead of letting the status label crowd the controls. */
+  .connection-indicator {
+    width: 9px;
+    min-width: 9px;
+    max-width: 9px;
+    height: 28px;
+    min-height: 28px;
+    justify-content: center;
+    gap: 0;
+    overflow: visible;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font-size: 0;
+  }
+
+  .connection-indicator i {
+    width: 8px;
+    height: 8px;
+    flex: 0 0 8px;
   }
 }

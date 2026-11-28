@@ -27,4 +27,4 @@ jobs:
       - name: Test secure Vercel proxy
         run: node --test tests/proxy.test.js tests/password-change.test.js tests/remember-login.test.js
       - name: Check worker and Vercel proxy syntax
-        run: npm run check --prefix worker && node --check api/worker.js && node --check api/auth/login.js && node --check api/auth/password.js && node --check api/auth/clients.js && node --check api/auth/session.js && node --check api/auth/keys.js
+        run: npm run check --prefix worker && node --check lib/admin-auth.js && node --check api/worker.js && node --check api/auth/login.js && node --check api/auth/register.js && node --check api/auth/logout.js && node --check api/auth/accounts.js && node --check api/auth/switch-account.js && node --check api/auth/password.js && node --check api/auth/clients.js && node --check api/auth/session.js && node --check api/auth/keys.js

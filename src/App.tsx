@@ -88,6 +88,14 @@ type ClientItem = ManagedUserItem & {
   planStatus: "active" | "expired";
 };
 
+type SavedAccount = {
+  username: string;
+  role: "owner" | "admin" | "user";
+  remember: boolean;
+  expiresAt: number;
+  isActive: boolean;
+};
+
 const CLIENT_PLANS: { code: ClientPlanCode; label: string }[] = [
   { code: "24h", label: "24 horas" },
   { code: "7d", label: "7 dias" },
@@ -362,6 +370,16 @@ function App() {
   const [searchTerm, setSearchTerm] = useState("");
   const [toast, setToast] = useState("");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [savedAccounts, setSavedAccounts] = useState<SavedAccount[]>([]);
+  const [accountSwitcherOpen, setAccountSwitcherOpen] = useState(false);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [accountUsername, setAccountUsername] = useState("");
+  const [accountPassword, setAccountPassword] = useState("");
+  const [accountRemember, setAccountRemember] = useState(true);
+  const [accountError, setAccountError] = useState("");
+  const [accountSubmitting, setAccountSubmitting] = useState(false);
+  const [accountActionUsername, setAccountActionUsername] = useState("");
+  const [accountSessionVersion, setAccountSessionVersion] = useState(0);
   const [selectedRequest, setSelectedRequest] = useState<TestRequest | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [confirmingApp, setConfirmingApp] = useState(false);
@@ -376,6 +394,7 @@ function App() {
 
   useEffect(() => {
     let cancelled = false;
+    void loadSavedAccounts(true);
     fetch("/api/auth/session", { credentials: "same-origin", cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) throw new Error("Sessão ausente.");
@@ -393,9 +412,11 @@ function App() {
         setProfile(savedProfile);
         setProfileDraft(savedProfile);
         setAuthState("authenticated");
+        void loadSavedAccounts(true);
       })
       .catch(() => {
         if (!cancelled) setAuthState("unauthenticated");
+        void loadSavedAccounts(true);
       });
     return () => { cancelled = true; };
   }, []);
@@ -411,7 +432,7 @@ function App() {
     }
     const interval = window.setInterval(() => { void checkWorkerHealth(true); }, 30_000);
     return () => window.clearInterval(interval);
-  }, [authState, userRole, isOwner]);
+  }, [authState, userRole, isOwner, accountSessionVersion]);
 
   useEffect(() => {
     if (!toast) return;
@@ -474,6 +495,156 @@ function App() {
     });
   }
 
+  async function loadSavedAccounts(silent = true): Promise<SavedAccount[]> {
+    try {
+      const response = await fetch("/api/auth/accounts", {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || "Não foi possível carregar as contas salvas.");
+      const items = Array.isArray(result.items) ? result.items as SavedAccount[] : [];
+      setSavedAccounts(items);
+      return items;
+    } catch (error) {
+      if (!silent) setToast(error instanceof Error ? error.message : "Falha ao carregar as contas salvas.");
+      return savedAccounts;
+    }
+  }
+
+  function applyAuthenticatedUser(username: string, role: "owner" | "admin" | "user") {
+    const isOwnerAccount = role === "owner";
+    const normalizedRole = role === "user" ? "user" : "admin";
+    setAdminUsername(username);
+    setIsOwner(isOwnerAccount);
+    setUserRole(normalizedRole);
+    const savedProfile = readAdminProfile(username, normalizedRole);
+    setProfile(savedProfile);
+    setProfileDraft(savedProfile);
+    setAuthState("authenticated");
+    setAccountSessionVersion((version) => version + 1);
+    setPage("overview");
+    setMobileMenuOpen(false);
+    setAccountSwitcherOpen(false);
+  }
+
+  function clearAccountWorkspace() {
+    setRequests([]);
+    setSelectedRequest(null);
+    setFlowRequest(null);
+    setFlowStage("form");
+    setAccessKeys([]);
+    setManagedUsers([]);
+    setClients([]);
+    setClientPlanDrafts({});
+    setGeneratedKey("");
+    setSearchTerm("");
+  }
+
+  async function handleAddAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (accountSubmitting || !accountUsername.trim() || !accountPassword) return;
+    setAccountSubmitting(true);
+    setAccountError("");
+    try {
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: accountUsername.trim(),
+          password: accountPassword,
+          rememberMe: accountRemember,
+        }),
+        cache: "no-store",
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || result.authenticated !== true || !result.user) {
+        throw new Error(result.message || "Não foi possível adicionar esta conta.");
+      }
+      clearAccountWorkspace();
+      applyAuthenticatedUser(result.user.username, result.user.role);
+      setAccountModalOpen(false);
+      setAccountUsername("");
+      setAccountPassword("");
+      setAccountError("");
+      await loadSavedAccounts(true);
+      setToast("Conta @" + result.user.username + " adicionada e selecionada.");
+    } catch (error) {
+      setAccountError(error instanceof Error ? error.message : "Falha ao adicionar a conta.");
+    } finally {
+      setAccountSubmitting(false);
+    }
+  }
+
+  async function handleSwitchAccount(username: string, force = false) {
+    if (!username || (accountActionUsername && !force)) return;
+    if (username === adminUsername && authState === "authenticated") {
+      setAccountSwitcherOpen(false);
+      return;
+    }
+    setAccountActionUsername(username);
+    try {
+      const response = await fetch("/api/auth/switch-account", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username }),
+        cache: "no-store",
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || result.authenticated !== true || !result.user) {
+        throw new Error(result.message || "Não foi possível alternar para esta conta.");
+      }
+      clearAccountWorkspace();
+      setAuthState("checking");
+      applyAuthenticatedUser(result.user.username, result.user.role);
+      setAccountSwitcherOpen(false);
+      await loadSavedAccounts(true);
+      setToast("Agora você está usando @" + result.user.username + ".");
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Falha ao alternar de conta.");
+      await loadSavedAccounts(true);
+    } finally {
+      setAccountActionUsername("");
+    }
+  }
+
+  async function handleRemoveSavedAccount(username: string) {
+    if (!username || accountActionUsername) return;
+    const wasActive = authState === "authenticated" && username === adminUsername;
+    setAccountActionUsername(username);
+    try {
+      const response = await fetch("/api/auth/accounts", {
+        method: "DELETE",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username }),
+        cache: "no-store",
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || "Não foi possível remover esta conta.");
+      const remaining = await loadSavedAccounts(true);
+      setAccountSwitcherOpen(false);
+      if (wasActive) {
+        if (remaining.length > 0) {
+          await handleSwitchAccount(remaining[0].username, true);
+        } else {
+          clearAccountWorkspace();
+          setAuthState("unauthenticated");
+          setIsOwner(false);
+          setUserRole("admin");
+        }
+      } else {
+        setToast("Conta @" + username + " removida deste dispositivo.");
+      }
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Falha ao remover a conta.");
+    } finally {
+      setAccountActionUsername("");
+    }
+  }
+
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (loginSubmitting) return;
@@ -491,16 +662,9 @@ function App() {
       if (!response.ok) throw new Error(result.message || "Não foi possível autenticar.");
       const username = result.user?.username || loginUsername.trim() || "admin";
       saveRememberedUsername(username, rememberLogin);
-      const isOwnerAccount = result.user?.role === "owner";
-      const role = result.user?.role === "user" ? "user" : "admin";
-      setAdminUsername(username);
-      setIsOwner(isOwnerAccount);
-      setUserRole(role);
-      const savedProfile = readAdminProfile(username, role);
-      setProfile(savedProfile);
-      setProfileDraft(savedProfile);
+      applyAuthenticatedUser(username, result.user?.role === "owner" ? "owner" : result.user?.role === "admin" ? "admin" : "user");
       setLoginPassword("");
-      setAuthState("authenticated");
+      await loadSavedAccounts(true);
     } catch (error) {
       setLoginError(error instanceof Error ? error.message : "Falha ao entrar. Tente novamente.");
     } finally {
@@ -541,20 +705,14 @@ function App() {
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.message || "Não foi possível criar a conta.");
       const username = result.user?.username || registerUsername.trim().toLowerCase();
-      const role = "user";
-      setAdminUsername(username);
-      setIsOwner(false);
-      setUserRole(role);
-      const savedProfile = readAdminProfile(username, role);
-      setProfile(savedProfile);
-      setProfileDraft(savedProfile);
+      applyAuthenticatedUser(username, "user");
       setRegisterPassword("");
       setRegisterPasswordConfirm("");
       setPasswordCurrent("");
       setPasswordNew("");
       setPasswordConfirm("");
       setRegisterLicenseKey("");
-      setAuthState("authenticated");
+      await loadSavedAccounts(true);
     } catch (error) {
       setLoginError(error instanceof Error ? error.message : "Falha ao criar conta. Tente novamente.");
     } finally {
@@ -618,6 +776,7 @@ function App() {
         cache: "no-store",
       });
     } finally {
+      await loadSavedAccounts(true);
       setRequests([]);
       setSelectedRequest(null);
       setFlowRequest(null);
@@ -1224,6 +1383,26 @@ function App() {
                 <div className="auth-security-note"><ShieldCheck size={15} /><span>Sua senha é protegida no servidor e armazenada com hash seguro.</span></div>
               </form>
             )}
+            {savedAccounts.length > 0 && (
+              <section className="saved-accounts-card">
+                <div className="saved-accounts-heading">
+                  <div><strong>Contas salvas neste dispositivo</strong><small>Continue sem digitar a senha novamente.</small></div>
+                  <span>{savedAccounts.length}/8</span>
+                </div>
+                <div className="saved-accounts-list">
+                  {savedAccounts.map((account) => (
+                    <div className="saved-account-row" key={account.username}>
+                      <button type="button" className="saved-account-select" disabled={Boolean(accountActionUsername)} onClick={() => void handleSwitchAccount(account.username)}>
+                        <span className="saved-account-avatar"><UserRound size={16} /></span>
+                        <span className="saved-account-copy"><strong>@{account.username}</strong><small>{account.role === "owner" ? "Proprietário" : account.role === "admin" ? "Administrador" : "Cliente"}</small></span>
+                        <span className="saved-account-open">{accountActionUsername === account.username ? <LoaderCircle className="spin" size={15} /> : <ArrowRight size={15} />}</span>
+                      </button>
+                      <button type="button" className="saved-account-remove" aria-label={"Remover @" + account.username} title="Remover conta salva" disabled={Boolean(accountActionUsername)} onClick={() => void handleRemoveSavedAccount(account.username)}><X size={14} /></button>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
             <div className="auth-card-bottom"><LockKeyhole size={12} /> CHAVE INTERNA · PERMISSÕES POR PERFIL</div>
           </section>
         </div>
@@ -1296,7 +1475,49 @@ function App() {
             <button className="icon-button auth-logout-button" onClick={() => void handleLogout()} aria-label="Sair da conta" title="Sair">
               <LogOut size={17} />
             </button>
-            <button type="button" className="topbar-profile-button" onClick={() => navigate("settings")} aria-label="Abrir meu perfil" title={profile.displayName}><ProfileAvatar profile={profile} className="topbar-avatar" /></button>
+            <div className="account-switcher">
+              <button
+                type="button"
+                className="topbar-account-trigger"
+                onClick={() => {
+                  setAccountSwitcherOpen((open) => !open);
+                  void loadSavedAccounts(true);
+                }}
+                aria-expanded={accountSwitcherOpen}
+                aria-label="Trocar ou adicionar conta"
+              >
+                <ProfileAvatar profile={profile} className="topbar-avatar" />
+                <span className="topbar-account-copy"><small>Conta ativa</small><strong>@{adminUsername}</strong></span>
+                <ChevronDown size={14} />
+              </button>
+              {accountSwitcherOpen && (
+                <div className="account-switcher-menu">
+                  <div className="account-switcher-menu-heading"><strong>Suas contas</strong><small>{savedAccounts.length} de 8 salvas neste dispositivo</small></div>
+                  <div className="account-switcher-list">
+                    {savedAccounts.map((account) => (
+                      <div className={"account-switcher-row" + (account.isActive ? " is-current" : "")} key={account.username}>
+                        <button type="button" className="account-switcher-select" disabled={Boolean(accountActionUsername) || account.isActive} onClick={() => void handleSwitchAccount(account.username)}>
+                          <span className="account-switcher-avatar"><UserRound size={15} /></span>
+                          <span className="account-switcher-user"><strong>@{account.username}</strong><small>{account.role === "owner" ? "Proprietário" : account.role === "admin" ? "Administrador" : "Cliente"}</small></span>
+                          {account.isActive ? <span className="account-current-pill">Ativa</span> : accountActionUsername === account.username ? <LoaderCircle className="spin" size={15} /> : <ArrowRight size={14} />}
+                        </button>
+                        <button type="button" className="account-switcher-remove" aria-label={"Remover @" + account.username} title="Remover conta deste dispositivo" disabled={Boolean(accountActionUsername)} onClick={() => void handleRemoveSavedAccount(account.username)}><X size={13} /></button>
+                      </div>
+                    ))}
+                  </div>
+                  <button type="button" className="account-switcher-add" disabled={savedAccounts.length >= 8} onClick={() => {
+                    setAccountSwitcherOpen(false);
+                    setAccountError("");
+                    setAccountUsername("");
+                    setAccountPassword("");
+                    setAccountRemember(true);
+                    setAccountModalOpen(true);
+                  }}><Plus size={15} /> Adicionar outra conta</button>
+                  {savedAccounts.length >= 8 && <small className="account-switcher-limit">Limite de 8 contas. Remova uma para adicionar outra.</small>}
+                  <button type="button" className="account-switcher-settings" onClick={() => { setAccountSwitcherOpen(false); navigate("settings"); }}><Settings2 size={14} /> Perfil e configurações</button>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
@@ -1730,6 +1951,44 @@ function App() {
       <nav className={"mobile-bottom-nav" + (userRole === "admin" ? " mobile-bottom-nav-admin" : "")}>
         {navigation.map((item) => { const Icon = item.icon; return <button key={item.id} className={page === item.id ? "active" : ""} onClick={() => navigate(item.id)}><Icon size={19} /><span>{item.id === "overview" ? "Início" : item.id === "new" ? "Novo" : item.id === "history" ? "Histórico" : item.id === "access" ? "Chaves" : "Ajustes"}</span></button>; })}
       </nav>
+
+      {accountModalOpen && (
+        <div
+          className="account-modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !accountSubmitting) setAccountModalOpen(false);
+          }}
+        >
+          <section className="account-modal" role="dialog" aria-modal="true" aria-labelledby="account-modal-title">
+            <button type="button" className="account-modal-close" onClick={() => setAccountModalOpen(false)} disabled={accountSubmitting} aria-label="Fechar"><X size={17} /></button>
+            <div className="account-modal-icon"><UserRound size={21} /></div>
+            <div className="account-modal-eyebrow">GERENCIAR CONTAS</div>
+            <h2 id="account-modal-title">Adicionar outra conta</h2>
+            <p>Entre com os dados de uma conta existente. Ela ficará salva neste dispositivo para você alternar quando quiser.</p>
+            <form className="account-modal-form" onSubmit={handleAddAccount}>
+              <label className="auth-field">
+                <span>Nome de usuário</span>
+                <input type="text" value={accountUsername} onChange={(event) => setAccountUsername(event.target.value)} placeholder="Digite o usuário" autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={64} required />
+              </label>
+              <label className="auth-field">
+                <span>Senha de acesso</span>
+                <input type="password" value={accountPassword} onChange={(event) => setAccountPassword(event.target.value)} placeholder="Digite a senha" autoComplete="current-password" maxLength={128} required />
+              </label>
+              <label className="auth-remember-option account-modal-remember">
+                <input type="checkbox" checked={accountRemember} onChange={(event) => setAccountRemember(event.target.checked)} />
+                <span className="auth-remember-check"><Check size={12} /></span>
+                <span className="auth-remember-copy"><strong>Manter esta conta salva por 30 dias</strong><small>A senha não será armazenada. Você poderá remover a conta a qualquer momento.</small></span>
+              </label>
+              {accountError && <div className="auth-error" role="alert"><X size={15} /> {accountError}</div>}
+              <button className="auth-submit account-modal-submit" type="submit" disabled={accountSubmitting || !accountUsername.trim() || !accountPassword}>
+                {accountSubmitting ? <LoaderCircle className="spin" size={17} /> : <span>Adicionar e entrar <ArrowRight size={16} /></span>}
+              </button>
+            </form>
+            <div className="account-modal-footnote"><ShieldCheck size={14} /> Até 8 contas salvas. Cada conta mantém sua própria sessão segura.</div>
+          </section>
+        </div>
+      )}
 
       {toast && <div className="toast-message"><span><Check size={15} /></span>{toast}<button onClick={() => setToast("")} aria-label="Fechar"><X size={15} /></button></div>}
     </div>

@@ -5,6 +5,8 @@ import {
   getAdminUsername,
   isAuthConfigured,
   isSameOriginRequest,
+  listStoredAccountSessions,
+  MAX_STORED_ACCOUNT_SESSIONS,
   loginRateLimit,
   recordLoginFailure,
   setAdminSessionCookie,
@@ -48,6 +50,10 @@ export default async function handler(req, res) {
   }
   if (!accessKey || accessKey.length > 160) {
     return res.status(400).json({ message: "Informe uma chave de acesso válida do IPTV Flow." });
+  }
+  const storedAccounts = listStoredAccountSessions(req);
+  if (!storedAccounts.some((item) => item.username === username) && storedAccounts.length >= MAX_STORED_ACCOUNT_SESSIONS) {
+    return res.status(409).json({ message: "Você já tem 8 contas salvas neste dispositivo. Remova uma conta antes de adicionar outra." });
   }
 
   try {

@@ -1949,7 +1949,16 @@ function App() {
                 {managedUsersLoading ? <div className="access-empty"><LoaderCircle className="spin" size={18} /> Carregando usuários...</div> : managedUsers.length === 0 ? <div className="access-empty">Ainda não há contas cadastradas com chave.</div> : (
                   <div className="access-user-list">
                     {managedUsers.map((item) => <div className="access-user-row" key={item.username}>
-                      <div className="access-user-avatar"><UserRound size={17} /></div>
+                      <ProfileAvatar
+                        profile={{
+                          ...DEFAULT_ADMIN_PROFILE,
+                          displayName: item.username,
+                          title: item.role === "admin" ? "Administrador" : "Usuário",
+                          accent: item.avatarAccent || DEFAULT_ADMIN_PROFILE.accent,
+                          avatarDataUrl: item.avatarDataUrl || "",
+                        }}
+                        className="access-user-avatar"
+                      />
                       <div className="access-user-main"><strong>@{item.username}</strong><small>Criado em {new Date(item.createdAt).toLocaleDateString("pt-BR")} · {item.lastLoginAt ? "Último acesso " + new Date(item.lastLoginAt).toLocaleDateString("pt-BR") : "Ainda não entrou"}</small></div>
                       <span className={"access-role " + (item.role === "admin" ? "role-admin" : "role-user")}>{item.role === "admin" ? "Administrador" : "Usuário"}</span>
                       <button className="secondary-button" type="button" disabled={userActionLoading === item.username} onClick={() => void changeUserRole(item.username, item.role === "admin" ? "user" : "admin")}>{userActionLoading === item.username ? <LoaderCircle className="spin" size={14} /> : item.role === "admin" ? "Remover admin" : "Tornar admin"}</button>

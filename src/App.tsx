@@ -1951,6 +1951,44 @@ function App() {
         {navigation.map((item) => { const Icon = item.icon; return <button key={item.id} className={page === item.id ? "active" : ""} onClick={() => navigate(item.id)}><Icon size={19} /><span>{item.id === "overview" ? "Início" : item.id === "new" ? "Novo" : item.id === "history" ? "Histórico" : item.id === "access" ? "Chaves" : "Ajustes"}</span></button>; })}
       </nav>
 
+      {accountModalOpen && (
+        <div
+          className="account-modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !accountSubmitting) setAccountModalOpen(false);
+          }}
+        >
+          <section className="account-modal" role="dialog" aria-modal="true" aria-labelledby="account-modal-title">
+            <button type="button" className="account-modal-close" onClick={() => setAccountModalOpen(false)} disabled={accountSubmitting} aria-label="Fechar"><X size={17} /></button>
+            <div className="account-modal-icon"><UserRound size={21} /></div>
+            <div className="account-modal-eyebrow">GERENCIAR CONTAS</div>
+            <h2 id="account-modal-title">Adicionar outra conta</h2>
+            <p>Entre com os dados de uma conta existente. Ela ficará salva neste dispositivo para você alternar quando quiser.</p>
+            <form className="account-modal-form" onSubmit={handleAddAccount}>
+              <label className="auth-field">
+                <span>Nome de usuário</span>
+                <input type="text" value={accountUsername} onChange={(event) => setAccountUsername(event.target.value)} placeholder="Digite o usuário" autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={64} required />
+              </label>
+              <label className="auth-field">
+                <span>Senha de acesso</span>
+                <input type="password" value={accountPassword} onChange={(event) => setAccountPassword(event.target.value)} placeholder="Digite a senha" autoComplete="current-password" maxLength={128} required />
+              </label>
+              <label className="auth-remember-option account-modal-remember">
+                <input type="checkbox" checked={accountRemember} onChange={(event) => setAccountRemember(event.target.checked)} />
+                <span className="auth-remember-check"><Check size={12} /></span>
+                <span className="auth-remember-copy"><strong>Manter esta conta salva por 30 dias</strong><small>A senha não será armazenada. Você poderá remover a conta a qualquer momento.</small></span>
+              </label>
+              {accountError && <div className="auth-error" role="alert"><X size={15} /> {accountError}</div>}
+              <button className="auth-submit account-modal-submit" type="submit" disabled={accountSubmitting || !accountUsername.trim() || !accountPassword}>
+                {accountSubmitting ? <LoaderCircle className="spin" size={17} /> : <span>Adicionar e entrar <ArrowRight size={16} /></span>}
+              </button>
+            </form>
+            <div className="account-modal-footnote"><ShieldCheck size={14} /> Até 8 contas salvas. Cada conta mantém sua própria sessão segura.</div>
+          </section>
+        </div>
+      )}
+
       {toast && <div className="toast-message"><span><Check size={15} /></span>{toast}<button onClick={() => setToast("")} aria-label="Fechar"><X size={15} /></button></div>}
     </div>
   );

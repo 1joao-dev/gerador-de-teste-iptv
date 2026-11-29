@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type ChangeEvent, type CSSProperties, type FormEvent } from "react";
 import {
   Activity,
   ArrowRight,
@@ -48,6 +48,7 @@ import { API_BASE_URL } from "./config";
 
 type ClientPlanCode = "24h" | "7d" | "30d" | "90d" | "1y" | "lifetime";
 type Page = "overview" | "new" | "history" | "clients" | "access" | "settings";
+type ThemeId = "cyber" | "ocean" | "emerald" | "sunset" | "crimson" | "light" | "custom";
 type RequestStatus = "draft" | "queued" | "running" | "awaiting_app" | "needs_human" | "completed" | "failed";
 
 type AccessDetail = { label: string; value: string };
@@ -58,6 +59,9 @@ type AdminProfile = {
   bio: string;
   accent: string;
   avatarDataUrl: string;
+  themeId: ThemeId;
+  customAccent: string;
+  motionEnabled: boolean;
 };
 
 type AccessKeyItem = {
@@ -171,6 +175,9 @@ const DEFAULT_ADMIN_PROFILE: AdminProfile = {
   bio: "Criador e administrador do IPTV Flow.",
   accent: "#8b6bfa",
   avatarDataUrl: "",
+  themeId: "cyber",
+  customAccent: "#8b6bfa",
+  motionEnabled: true,
 };
 const PROFILE_ACCENTS = [
   { value: "#8b6bfa", label: "Violeta" },
@@ -179,6 +186,14 @@ const PROFILE_ACCENTS = [
   { value: "#d45be8", label: "Magenta" },
   { value: "#32b889", label: "Verde" },
   { value: "#e5a94f", label: "Âmbar" },
+];
+const THEME_OPTIONS: { id: Exclude<ThemeId, "custom">; label: string; description: string }[] = [
+  { id: "cyber", label: "Cyber Violet", description: "O visual original do IPTV Flow" },
+  { id: "ocean", label: "Ocean Blue", description: "Azul e ciano tecnológico" },
+  { id: "emerald", label: "Emerald", description: "Verde moderno e elegante" },
+  { id: "sunset", label: "Sunset", description: "Âmbar e laranja vibrantes" },
+  { id: "crimson", label: "Crimson", description: "Vermelho e rosa sofisticados" },
+  { id: "light", label: "Light", description: "Visual claro e minimalista" },
 ];
 
 type TestRequest = {
@@ -261,10 +276,34 @@ function readAdminProfile(username = "1joaodev", role: "admin" | "user" = "admin
       bio: typeof saved.bio === "string" ? saved.bio.slice(0, 140) : DEFAULT_ADMIN_PROFILE.bio,
       accent,
       avatarDataUrl,
+      themeId: saved.themeId === "custom" || THEME_OPTIONS.some((theme) => theme.id === saved.themeId)
+        ? saved.themeId as ThemeId
+        : DEFAULT_ADMIN_PROFILE.themeId,
+      customAccent: typeof saved.customAccent === "string" && /^#[0-9a-f]{6}$/i.test(saved.customAccent)
+        ? saved.customAccent
+        : DEFAULT_ADMIN_PROFILE.customAccent,
+      motionEnabled: saved.motionEnabled !== false,
     };
   } catch {
     return createDefaultAdminProfile(username, role);
   }
+}
+
+function normalizeProfilePreferences(saved: Partial<AdminProfile>, username: string, role: "admin" | "user"): AdminProfile {
+  const defaults = createDefaultAdminProfile(username, role);
+  const themeId = saved.themeId === "custom" || THEME_OPTIONS.some((theme) => theme.id === saved.themeId)
+    ? saved.themeId as ThemeId
+    : defaults.themeId;
+  const customAccent = typeof saved.customAccent === "string" && /^#[0-9a-f]{6}$/i.test(saved.customAccent)
+    ? saved.customAccent
+    : defaults.customAccent;
+  return {
+    ...defaults,
+    ...saved,
+    themeId,
+    customAccent,
+    motionEnabled: saved.motionEnabled !== false,
+  };
 }
 
 function ProfileAvatar({ profile, className }: { profile: AdminProfile; className: string }) {
@@ -449,7 +488,7 @@ function App() {
         const result = await response.json().catch(() => ({}));
 
         if (result.profile && typeof result.profile === "object") {
-          const remoteProfile = result.profile as AdminProfile;
+          const remoteProfile = normalizeProfilePreferences(result.profile as Partial<AdminProfile>, username, role);
           if (cancelled) return;
           window.localStorage.setItem(storageKey, JSON.stringify(remoteProfile));
           setProfile(remoteProfile);
@@ -465,9 +504,13 @@ function App() {
           });
           if (!saveResponse.ok) return;
           const saved = await saveResponse.json().catch(() => ({}));
-          const migratedProfile = saved.profile && typeof saved.profile === "object"
-            ? saved.profile as AdminProfile
-            : localProfile;
+          const migratedProfile = normalizeProfilePreferences(
+            saved.profile && typeof saved.profile === "object"
+              ? saved.profile as Partial<AdminProfile>
+              : localProfile,
+            username,
+            role,
+          );
           if (cancelled) return;
           window.localStorage.setItem(storageKey, JSON.stringify(migratedProfile));
           setProfile(migratedProfile);
@@ -913,6 +956,36 @@ function App() {
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.message || "Não foi possível sincronizar o perfil.");
     return result.profile && typeof result.profile === "object" ? result.profile as AdminProfile : nextProfile;
+  }
+
+  async function saveAppearance() {
+    if (profileSaving) return;
+    const appearance = {
+      themeId: profileDraft.themeId || "cyber",
+      customAccent: profileDraft.customAccent || "#8b6bfa",
+      motionEnabled: profileDraft.motionEnabled !== false,
+    };
+    const nextProfile: AdminProfile = { ...profile, ...appearance };
+    const storageKey = getProfileStorageKey(adminUsername);
+    setProfileSaving(true);
+    try {
+      const savedProfile = await saveProfileToServer(nextProfile);
+      window.localStorage.setItem(storageKey, JSON.stringify(savedProfile));
+      setProfile(savedProfile);
+      setProfileDraft((current) => ({ ...current, ...appearance }));
+      setToast("Aparência salva e sincronizada com sua conta.");
+    } catch (error) {
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(nextProfile));
+        setProfile(nextProfile);
+        setProfileDraft((current) => ({ ...current, ...appearance }));
+        setToast("Aparência salva neste aparelho, mas não foi sincronizada. " + (error instanceof Error ? error.message : "Verifique a conexão."));
+      } catch {
+        setToast("Não foi possível salvar a aparência. Verifique o armazenamento do navegador.");
+      }
+    } finally {
+      setProfileSaving(false);
+    }
   }
 
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
@@ -1513,7 +1586,14 @@ function App() {
   }
 
   return (
-    <div className="app-shell cyber-shell" data-page={page} data-worker-state={workerHealth}>
+    <div
+      className="app-shell cyber-shell"
+      data-page={page}
+      data-worker-state={workerHealth}
+      data-theme={profileDraft.themeId || "cyber"}
+      data-motion={profileDraft.motionEnabled === false ? "off" : "on"}
+      style={{ "--theme-custom-accent": profileDraft.customAccent || "#8b6bfa" } as CSSProperties}
+    >
       <aside className={"sidebar " + (mobileMenuOpen ? "sidebar-open" : "")}>
         <div className="brand-lockup">
           <div className="brand-mark"><FlowMark size={31} /></div>
@@ -1964,6 +2044,64 @@ function App() {
             <section className="page-section">
               <div className="page-heading"><div><div className="eyebrow"><Settings2 size={13} /> PREFERÊNCIAS</div><h1>Configurações</h1><p>Gerencie as conexões e os parâmetros do aplicativo.</p></div></div>
               <div className="settings-layout">
+                <section className="panel settings-panel appearance-settings-panel">
+                  <div className="settings-heading">
+                    <span className="settings-icon"><Palette size={19} /></span>
+                    <div><h3>Aparência do aplicativo</h3><p>Escolha um tema, personalize a cor principal e controle os efeitos visuais.</p></div>
+                    <span className="appearance-live-pill"><i /> Prévia ao vivo</span>
+                  </div>
+                  <div className="appearance-section-label">TEMAS DISPONÍVEIS</div>
+                  <div className="theme-choice-grid" role="group" aria-label="Selecionar tema do aplicativo">
+                    {THEME_OPTIONS.map((theme) => (
+                      <button
+                        key={theme.id}
+                        type="button"
+                        className={"theme-choice" + (profileDraft.themeId === theme.id ? " selected" : "")}
+                        data-theme-preview={theme.id}
+                        aria-pressed={profileDraft.themeId === theme.id}
+                        onClick={() => setProfileDraft((current) => ({ ...current, themeId: theme.id }))}
+                        disabled={profileSaving}
+                      >
+                        <span className="theme-preview" aria-hidden="true">
+                          <i className="theme-preview-sidebar" />
+                          <i className="theme-preview-content" />
+                          <i className="theme-preview-accent" />
+                        </span>
+                        <span className="theme-choice-copy"><strong>{theme.label}</strong><small>{theme.description}</small></span>
+                        {profileDraft.themeId === theme.id && <span className="theme-choice-check"><Check size={13} /></span>}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="appearance-controls">
+                    <label className={"theme-color-control" + (profileDraft.themeId === "custom" ? " is-active" : "")}>
+                      <span className="theme-color-copy"><strong>Cor personalizada</strong><small>Use qualquer cor para os destaques.</small></span>
+                      <input
+                        type="color"
+                        value={profileDraft.customAccent || "#8b6bfa"}
+                        onChange={(event) => setProfileDraft((current) => ({ ...current, themeId: "custom", customAccent: event.target.value }))}
+                        aria-label="Escolher cor personalizada"
+                        disabled={profileSaving}
+                      />
+                    </label>
+                    <label className="motion-control">
+                      <span className="motion-control-copy"><strong>Animações da interface</strong><small>Transições suaves e elementos em movimento.</small></span>
+                      <input
+                        type="checkbox"
+                        checked={profileDraft.motionEnabled !== false}
+                        onChange={(event) => setProfileDraft((current) => ({ ...current, motionEnabled: event.target.checked }))}
+                        disabled={profileSaving}
+                      />
+                      <span className="motion-switch" aria-hidden="true" />
+                    </label>
+                  </div>
+                  <div className="appearance-footer">
+                    <p><ShieldCheck size={14} /> Preferências vinculadas à sua conta e sincronizadas entre dispositivos.</p>
+                    <button className="primary-button" type="button" onClick={() => void saveAppearance()} disabled={profileSaving}>
+                      {profileSaving ? <LoaderCircle className="spin" size={14} /> : <Check size={14} />}
+                      {profileSaving ? "Salvando..." : "Salvar aparência"}
+                    </button>
+                  </div>
+                </section>
                 <section className="panel settings-panel profile-settings-panel">
                   <div className="profile-editor-header">
                     <div className="profile-editor-identity">

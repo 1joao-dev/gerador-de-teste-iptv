@@ -322,3 +322,46 @@ test("owner profile can be synced separately from customer profiles", async (t) 
   assert.equal((await store.getProfile({ username: "1joaodev", role: "owner" })).avatarDataUrl, profile.avatarDataUrl);
   assert.equal((await store.listUsers()).length, 0);
 });
+
+
+test("theme and animation preferences persist per account and reject invalid theme values", async (t) => {
+  const store = await createStore(t);
+  const generated = await store.createAccessKey({
+    actor: { username: "1joaodev", role: "owner" },
+    expiresInDays: null,
+  });
+  await store.register({
+    username: "tema-user",
+    password: "SenhaForte123!",
+    accessKey: generated.key,
+  });
+
+  const actor = { username: "tema-user", role: "user" };
+  const profile = {
+    displayName: "Tema User",
+    title: "Usuário",
+    bio: "",
+    accent: "#8b6bfa",
+    avatarDataUrl: "",
+    themeId: "ocean",
+    customAccent: "#20b8d5",
+    motionEnabled: false,
+  };
+
+  const saved = await store.saveProfile({ actor, profile });
+  assert.equal(saved.themeId, "ocean");
+  assert.equal(saved.customAccent, "#20b8d5");
+  assert.equal(saved.motionEnabled, false);
+
+  const restored = await store.getProfile(actor);
+  assert.equal(restored.themeId, "ocean");
+  assert.equal(restored.customAccent, "#20b8d5");
+  assert.equal(restored.motionEnabled, false);
+
+  const invalid = await store.saveProfile({
+    actor,
+    profile: { ...profile, themeId: "untrusted-theme", customAccent: "url(javascript:alert(1))" },
+  });
+  assert.equal(invalid.themeId, "cyber");
+  assert.equal(invalid.customAccent, "#8b6bfa");
+});

@@ -83,6 +83,8 @@ function isPlanExpired(user, now = Date.now()) {
 }
 
 const DEFAULT_PROFILE_ACCENT = "#8b6bfa";
+const DEFAULT_PROFILE_CUSTOM_ACCENT = "#8b6bfa";
+const ALLOWED_THEME_IDS = new Set(["cyber", "ocean", "emerald", "sunset", "crimson", "light", "custom"]);
 const MAX_PROFILE_AVATAR_LENGTH = 180_000;
 
 function normalizeProfile(profile, username, role) {
@@ -110,7 +112,13 @@ function normalizeProfile(profile, username, role) {
     throw httpError(400, "A foto do perfil é inválida ou excede o tamanho permitido. Escolha outra imagem.");
   }
 
-  return { displayName, title, bio, accent, avatarDataUrl };
+  const themeId = ALLOWED_THEME_IDS.has(profile.themeId) ? profile.themeId : "cyber";
+  const customAccent = typeof profile.customAccent === "string" && /^#[0-9a-f]{6}$/i.test(profile.customAccent)
+    ? profile.customAccent
+    : DEFAULT_PROFILE_CUSTOM_ACCENT;
+  const motionEnabled = profile.motionEnabled !== false;
+
+  return { displayName, title, bio, accent, avatarDataUrl, themeId, customAccent, motionEnabled };
 }
 
 function getPlanExpiresAt(planCode, startAt = new Date()) {
@@ -413,13 +421,13 @@ export class AuthStore {
     }
     if (actor.role === "owner") {
       if (username !== this.ownerUsername) throw httpError(403, "Apenas o proprietário pode acessar este perfil.");
-      return this.state.ownerProfile ? { ...this.state.ownerProfile } : null;
+      return this.state.ownerProfile ? normalizeProfile(this.state.ownerProfile, username, actor.role) : null;
     }
 
     const user = this.state.users.find((item) => item.username === username);
     if (!user || user.status !== "active") throw httpError(401, "Conta inativa ou sessão expirada.");
     if (user.role !== actor.role) throw httpError(403, "A sessão não corresponde ao nível de acesso atual.");
-    return user.profile ? { ...user.profile } : null;
+    return user.profile ? normalizeProfile(user.profile, username, actor.role) : null;
   }
 
   async saveProfile({ actor, profile }) {

@@ -215,6 +215,59 @@ function extractGuideUrl(scope) {
   }).catch(() => undefined);
 }
 
+async function interpretFutexStep(session) {
+  const scope = session.scope || session.page;
+  const [conversation, pageText] = await Promise.all([
+    readFutexConversation(session).catch(() => undefined),
+    visibleText(scope).catch(() => ""),
+  ]);
+  const transcript = [
+    conversation?.chatTranscript,
+    ...(conversation?.chatMessages || []).map((item) => item.text),
+    pageText,
+  ].filter(Boolean).join("\n");
+  const result = conversation?.result || extractResult(transcript);
+  if (result) return result;
+
+  const assistantMessages = (conversation?.chatMessages || [])
+    .filter((item) => item.role === "assistant")
+    .map((item) => item.text.trim())
+    .filter(Boolean);
+  const latestBotMessage = assistantMessages.at(-1) || "";
+  const recommendedApp = session.recommendedApp || extractRecommendedApp(transcript);
+  const installPrompt = /(?:conseguiu|consegue|já|ja|pode|foi).{0,60}(?:instal|baix|abrir)|(?:instal|baix).{0,50}(?:aplicativo|app|player)|(?:aplicativo|app|player).{0,50}(?:instalar|baixar)|(?:instale|baixe)\s+(?:o\s+)?(?:aplicativo|app|player)|para continuar.{0,60}(?:instal|aplicativo|app)/i
+    .test(latestBotMessage || transcript);
+
+  if (installPrompt) {
+    return {
+      status: "awaiting_app",
+      recommendedApp: recommendedApp || "Aplicativo indicado pela FUTEX",
+      appGuideUrl: await extractGuideUrl(scope),
+      message: recommendedApp
+        ? "Instale o aplicativo indicado pela FUTEX e confirme aqui no IPTV Flow para continuar."
+        : "A FUTEX pediu a confirmação da instalação do aplicativo. Confirme aqui no IPTV Flow para continuar.",
+    };
+  }
+
+  const options = (conversation?.chatOptions || []).slice(-8);
+  const hasSensitiveFields = /(?:senha|password|usu[aá]rio|username|login|token|m3u|servidor|server|portal|https?:\/\/)/i.test(latestBotMessage);
+  const safePrompt = latestBotMessage && !hasSensitiveFields
+    ? latestBotMessage.slice(0, 280)
+    : "";
+  const optionSummary = options.length
+    ? " Opções exibidas pela FUTEX: " + options.join(" | ") + "."
+    : "";
+
+  return {
+    status: "needs_human",
+    message: safePrompt
+      ? "A FUTEX avançou, mas apresentou uma etapa que o IPTV Flow ainda não reconhece: “" + safePrompt + "”." + optionSummary
+      : options.length
+        ? "A FUTEX apresentou uma etapa adicional que o IPTV Flow ainda não reconhece." + optionSummary
+        : "A FUTEX respondeu, mas o IPTV Flow não identificou a etapa seguinte nem encontrou credenciais de acesso válidas. O teste não foi marcado como concluído.",
+  };
+}
+
 async function waitForAppStep(scope, previousText, session) {
   if (previousText) {
     await scope.waitForFunction(
@@ -664,6 +717,7 @@ export async function startFutexSession(payload) {
             await waitForFutexBotReply(session, beforeOtherChoice, 25_000);
           }
           await sendChatMessage(scope, payload.brand);
+          await waitForFutexBotReply(session, afterDeviceChoice.chatBotCount, 25_000);
         }
       } else if (asksForBrand && isComputerDevice) {
         const notApplicableOption = afterDeviceChoice.chatOptions.find(
@@ -682,6 +736,7 @@ export async function startFutexSession(payload) {
             await waitForFutexBotReply(session, beforeOtherChoice, 25_000);
           }
           await sendChatMessage(scope, "Não se aplica");
+          await waitForFutexBotReply(session, afterDeviceChoice.chatBotCount, 25_000);
         }
       }
     } else {
@@ -689,14 +744,16 @@ export async function startFutexSession(payload) {
       await waitForText(scope, /qual.{0,40}marca|marca.{0,40}(?:tv|aparelho|dispositivo)/i, 25_000);
 
       const knownBrands = ["Samsung", "LG", "TCL", "Sony", "Philips", "Panasonic", "Philco", "AOC", "Roku", "Apple"];
+      const beforeBrandChoice = await readFutexConversation(session);
       if (!knownBrands.includes(payload.brand)) {
         await clickChoiceAny(scope, ["Outra (digitar)", "Outra", "Outros"]);
         await sendChatMessage(scope, payload.brand);
       } else {
         await clickChoice(scope, payload.brand);
       }
+      await waitForFutexBotReply(session, beforeBrandChoice.chatBotCount, 25_000);
     }
-    let result = await waitForAppStep(scope, undefined, session);
+    let result = await interpretFutexStep(session);
 
     // Modo automático: avança no chatbot sem abrir a FUTEX no aparelho do usuário.
     // Só responde "Sim" quando o usuário habilitou essa opção no próprio IPTV Flow.

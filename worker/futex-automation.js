@@ -716,8 +716,9 @@ export async function startFutexSession(payload) {
             await clickChoice(scope, otherOption);
             await waitForFutexBotReply(session, beforeOtherChoice, 25_000);
           }
+          const beforeBrandMessage = await readFutexConversation(session);
           await sendChatMessage(scope, payload.brand);
-          await waitForFutexBotReply(session, afterDeviceChoice.chatBotCount, 25_000);
+          await waitForFutexBotReply(session, beforeBrandMessage.chatBotCount, 25_000);
         }
       } else if (asksForBrand && isComputerDevice) {
         const notApplicableOption = afterDeviceChoice.chatOptions.find(
@@ -735,8 +736,9 @@ export async function startFutexSession(payload) {
             await clickChoice(scope, otherOption);
             await waitForFutexBotReply(session, beforeOtherChoice, 25_000);
           }
+          const beforeBrandMessage = await readFutexConversation(session);
           await sendChatMessage(scope, "Não se aplica");
-          await waitForFutexBotReply(session, afterDeviceChoice.chatBotCount, 25_000);
+          await waitForFutexBotReply(session, beforeBrandMessage.chatBotCount, 25_000);
         }
       }
     } else {
@@ -744,14 +746,16 @@ export async function startFutexSession(payload) {
       await waitForText(scope, /qual.{0,40}marca|marca.{0,40}(?:tv|aparelho|dispositivo)/i, 25_000);
 
       const knownBrands = ["Samsung", "LG", "TCL", "Sony", "Philips", "Panasonic", "Philco", "AOC", "Roku", "Apple"];
-      const beforeBrandChoice = await readFutexConversation(session);
       if (!knownBrands.includes(payload.brand)) {
         await clickChoiceAny(scope, ["Outra (digitar)", "Outra", "Outros"]);
+        const beforeBrandMessage = await readFutexConversation(session);
         await sendChatMessage(scope, payload.brand);
+        await waitForFutexBotReply(session, beforeBrandMessage.chatBotCount, 25_000);
       } else {
+        const beforeBrandChoice = await readFutexConversation(session);
         await clickChoice(scope, payload.brand);
+        await waitForFutexBotReply(session, beforeBrandChoice.chatBotCount, 25_000);
       }
-      await waitForFutexBotReply(session, beforeBrandChoice.chatBotCount, 25_000);
     }
     let result = await interpretFutexStep(session);
 

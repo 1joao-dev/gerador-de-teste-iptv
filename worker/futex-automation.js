@@ -35,6 +35,8 @@ async function visibleText(scope) {
     const visit = (root) => {
       for (const host of Array.from(root.querySelectorAll("*"))) {
         if (!host.shadowRoot) continue;
+        const messageContainerText = host.shadowRoot.querySelector(".messages")?.innerText || "";
+        if (messageContainerText.trim()) parts.push(messageContainerText.trim());
         const messages = host.shadowRoot.querySelectorAll(
           ".messages .msg, .messages .system, .messages .options .chip, .messages .cta",
         );
@@ -76,6 +78,8 @@ async function waitForText(scope, expression, timeout = 25_000) {
       const visit = (root) => {
         for (const host of Array.from(root.querySelectorAll("*"))) {
           if (!host.shadowRoot) continue;
+          const messageContainerText = host.shadowRoot.querySelector(".messages")?.innerText || "";
+          if (messageContainerText.trim()) parts.push(messageContainerText.trim());
           const messages = host.shadowRoot.querySelectorAll(
             ".messages .msg, .messages .system, .messages .options .chip, .messages .cta",
           );
@@ -115,7 +119,7 @@ async function waitForInitialChat(session, timeout = 20_000) {
 
   while (Date.now() - startedAt < timeout) {
     latest = await readFutexConversation(session).catch(() => latest);
-    const transcript = latest.chatMessages.map((item) => item.text).join("\n");
+    const transcript = latest.chatTranscript || latest.chatMessages.map((item) => item.text).join("\n");
     const hasWelcomeMessage = /como posso te chamar|teste gr[aá]tis|boa (?:tarde|noite|dia)/i.test(transcript);
     const hasNamePrompt = /digite\s+(?:seu\s+)?nome/i.test(latest.chatInputPlaceholder || "");
     const hasOptions = Array.isArray(latest.chatOptions) && latest.chatOptions.length > 0;
@@ -469,16 +473,18 @@ export async function readFutexConversation(session) {
       .filter((value, index, values) => values.indexOf(value) === index)
       .slice(-8);
     const sendButton = root.querySelector('button[aria-label="Enviar mensagem"]');
-    const transcript = messages.map((item) => item.text).join("\n");
+    const transcript = root.querySelector(".messages")?.innerText
+      || messages.map((item) => item.text).join("\n");
     return {
       chatMessages: messages,
+      chatTranscript: transcript,
       chatOptions: options,
       chatInputPlaceholder: input?.getAttribute("placeholder") || "Digite sua resposta...",
       chatCanSend: Boolean(input && sendButton && !sendButton.disabled),
       chatBotCount: root.querySelectorAll(".messages .msg.bot").length,
     };
   }).then((chat) => {
-    const transcript = chat.chatMessages.map((item) => item.text).join("\n");
+    const transcript = chat.chatTranscript || chat.chatMessages.map((item) => item.text).join("\n");
     const result = extractResult(transcript);
     const { result: _ignored, ...conversation } = chat;
     return result ? { ...conversation, result } : conversation;
@@ -709,37 +715,63 @@ export async function startFutexSession(payload) {
   }
 }
 
+async function waitForFutexAccessResult(session, timeout = 45_000) {
+  const scope = session.scope || session.page;
+  const startedAt = Date.now();
+  let conversation;
+  let text = "";
+
+  while (Date.now() - startedAt < timeout) {
+    conversation = await readFutexConversation(session).catch(() => conversation);
+    text = await visibleText(scope).catch(() => text);
+    const result = conversation?.result || extractResult(text);
+    if (result) return { result, conversation, text };
+    await session.page.waitForTimeout(500).catch(() => undefined);
+  }
+
+  return { result: undefined, conversation, text };
+}
+
 export async function continueFutexSession(session, installed) {
   if (!session || session.closed) throw new Error("A sessão da FUTEX não está mais ativa.");
   const scope = session.scope || session.page;
 
   if (installed) {
-    await clickChoiceAny(scope, ["Sim, consegui", "Sim, consegui instalar", "Já instalei", "Sim"]);
     try {
-      const text = await waitForText(scope, /seus dados de acesso|dados do teste|acesso liberado|seu teste.*ativo|teste gerado/i, 45_000);
-      const finalText = await visibleText(scope);
-      const conversation = await readFutexConversation(session).catch(() => undefined);
-      const assistantTranscript = conversation?.chatMessages
-        .filter((item) => item.role === "assistant")
-        .map((item) => item.text)
-        .join("\n") || "";
-      const optionTranscript = conversation?.chatOptions.join("\n") || "";
-      const recommendedApp = session.recommendedApp || extractRecommendedApp(
-        [assistantTranscript, optionTranscript, text, finalText].filter(Boolean).join("\n"),
-      );
-      const result = extractResult(text) || extractResult(finalText);
+      const before = await readFutexConversation(session).catch(() => ({ chatBotCount: 0 }));
+      await clickChoiceAny(scope, ["Sim, consegui", "Sim, consegui instalar", "Já instalei", "Sim"]);
+      const { result, conversation, text } = await waitForFutexAccessResult(session, 45_000);
       if (result) {
+        const assistantTranscript = conversation?.chatMessages
+          .filter((item) => item.role === "assistant")
+          .map((item) => item.text)
+          .join("\n") || "";
+        const optionTranscript = conversation?.chatOptions.join("\n") || "";
+        const recommendedApp = session.recommendedApp || extractRecommendedApp(
+          [assistantTranscript, optionTranscript, conversation?.chatTranscript, text].filter(Boolean).join("\n"),
+        );
+        const appGuideUrl = await extractGuideUrl(scope);
         await closeFutexSession(session);
-        return recommendedApp ? { ...result, recommendedApp } : result;
+        return {
+          ...result,
+          ...(recommendedApp ? { recommendedApp } : {}),
+          ...(appGuideUrl ? { appGuideUrl } : {}),
+        };
       }
+
+      const replied = (conversation?.chatBotCount || 0) > (before.chatBotCount || 0);
       return {
         status: "needs_human",
-        message: "A FUTEX respondeu, mas o formato dos dados não foi reconhecido. O atendimento foi interrompido com segurança; consulte o diagnóstico no IPTV Flow.",
+        message: replied
+          ? "A FUTEX respondeu, mas não retornou credenciais de acesso reconhecíveis. O teste não foi marcado como concluído para evitar mostrar dados incorretos. Gere uma nova solicitação ou consulte o diagnóstico."
+          : "A FUTEX não retornou os dados de acesso no tempo esperado. O teste não foi marcado como concluído. Tente novamente mais tarde.",
       };
-    } catch {
+    } catch (error) {
       return {
         status: "needs_human",
-        message: "A FUTEX não retornou os dados no tempo esperado. O atendimento foi interrompido com segurança; tente novamente mais tarde.",
+        message: error instanceof Error
+          ? "Não foi possível confirmar a geração na FUTEX: " + error.message
+          : "Não foi possível confirmar a geração na FUTEX. Tente novamente mais tarde.",
       };
     }
   }

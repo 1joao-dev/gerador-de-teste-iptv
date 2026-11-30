@@ -356,20 +356,122 @@ function statusLabel(status: RequestStatus) {
   return labels[status];
 }
 
-function getAccessDetails(request: TestRequest): AccessDetail[] {
-  if (Array.isArray(request.accessDetails) && request.accessDetails.length > 0) {
-    return request.accessDetails.filter((item) => item && typeof item.label === "string" && typeof item.value === "string" && item.value.trim());
-  }
+const ACCESS_DETAIL_LABELS = /^(?:c[oó]digo(?: de acesso| uniplay| de ativa[cç][aã]o)?|usu[aá]rio|login|senha|password|url(?: de acesso| do servidor| do portal| do player)?|server url|portal url|servidor|server|host|portal|dns|mac(?: address)?|pin|playlist|lista m3u|m3u(?: url)?|device id|device key|client id|account id|token|key|chave|serial|porta|username|e-?mail|email|link(?: de acesso| do teste)?|endereço(?: do servidor| do portal)?|endereco(?: do servidor| do portal)?|xtream codes|dados de acesso|duração|duracao|validade|expiração|expiracao)$/i;
+const CREDENTIAL_DETAIL_LABELS = /^(?:c[oó]digo(?: de acesso| uniplay| de ativa[cç][aã]o)?|usu[aá]rio|login|senha|password|url(?: de acesso| do servidor| do portal| do player)?|server url|portal url|servidor|server|host|portal|dns|mac(?: address)?|pin|playlist|lista m3u|m3u(?: url)?|device id|device key|client id|account id|token|key|chave|serial|porta|username|e-?mail|email|link(?: de acesso| do teste)?|endereço(?: do servidor| do portal)?|endereco(?: do servidor| do portal)?|xtream codes|dados de acesso)$/i;
 
-  return [
-    request.code ? { label: "Código Uniplay", value: request.code } : null,
-    request.username ? { label: "Usuário", value: request.username } : null,
-    request.password ? { label: "Senha", value: request.password } : null,
-  ].filter((item): item is AccessDetail => item !== null);
+function isHttpUrl(value?: string): boolean {
+  if (!value) return false;
+  try {
+    const url = new URL(value.trim());
+    return (url.protocol === "http:" || url.protocol === "https:") && Boolean(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function isUsableAccessDetail(item: AccessDetail): boolean {
+  if (!item || typeof item.label !== "string" || typeof item.value !== "string" || !item.value.trim()) return false;
+  const label = item.label.trim();
+  const value = item.value.trim();
+  if (!ACCESS_DETAIL_LABELS.test(label)) return false;
+  if (/^dados de acesso$/i.test(label)) return isHttpUrl(value);
+  if (/^(?:duração|duracao|validade|expiração|expiracao)$/i.test(label)) {
+    return /^[0-9]{1,3}\s*(?:horas?|h|minutos?|min|dias?)$/i.test(value);
+  }
+  return !/se precisar de ajuda|qualquer dúvida|qualquer duvida|é só chamar|e so chamar/i.test(value);
+}
+
+function getAccessDetails(request: TestRequest): AccessDetail[] {
+  const details: AccessDetail[] = Array.isArray(request.accessDetails) && request.accessDetails.length > 0
+    ? request.accessDetails
+    : [
+        request.code ? { label: "Código Uniplay", value: request.code } : null,
+        request.username ? { label: "Usuário", value: request.username } : null,
+        request.password ? { label: "Senha", value: request.password } : null,
+      ].filter((item): item is AccessDetail => item !== null);
+  return details.filter(isUsableAccessDetail);
 }
 
 function hasTestResult(request: TestRequest): boolean {
-  return getAccessDetails(request).length > 0 || request.status === "completed";
+  return getAccessDetails(request).some((detail) => CREDENTIAL_DETAIL_LABELS.test(detail.label));
+}
+
+function normalizeTestRequest(request: TestRequest): TestRequest {
+  if (request.status !== "completed" || hasTestResult(request)) return request;
+  return {
+    ...request,
+    status: "needs_human",
+    message: request.device === "Computador"
+      ? "A FUTEX sinalizou a conclusão, mas não retornou usuário, senha, servidor ou playlist válidos. Ainda não existe um endereço para acessar o IPTV pelo computador. Gere um novo teste para tentar novamente."
+      : "A FUTEX sinalizou a conclusão, mas não retornou credenciais de acesso válidas. Gere um novo teste para tentar novamente.",
+  };
+}
+
+type PcAccessGuideData = {
+  title: string;
+  description: string;
+  portalUrl?: string;
+};
+
+function getPcAccessGuide(request: TestRequest): PcAccessGuideData | null {
+  if (request.device !== "Computador") return null;
+  const details = getAccessDetails(request);
+  const find = (pattern: RegExp) => details.find((detail) => pattern.test(detail.label));
+  const server = find(/servidor|server|portal|dns|url|endereço|endereco|link|dados de acesso/i);
+  const username = find(/usuário|username|login/i);
+  const password = find(/senha|password/i);
+  const playlist = find(/m3u|playlist|lista/i);
+  const code = find(/código|codigo|pin/i);
+  const portalUrl = server && isHttpUrl(server.value) ? server.value : undefined;
+
+  if (server && username && password) {
+    return {
+      title: "Acessar o IPTV pelo computador",
+      description: "Abra o player IPTV indicado pela FUTEX no Windows. Selecione login por Xtream Codes/API ou Servidor + Usuário + Senha e preencha com os dados exibidos acima.",
+      portalUrl,
+    };
+  }
+  if (playlist) {
+    return {
+      title: "Acessar o IPTV pelo computador",
+      description: "No Windows, abra o VLC ou o player IPTV indicado pela FUTEX. Escolha adicionar playlist por URL ou abrir fluxo de rede e cole o endereço M3U exibido acima.",
+    };
+  }
+  if (code) {
+    return {
+      title: "Acessar o IPTV pelo computador",
+      description: "Abra o aplicativo indicado pela FUTEX no Windows e informe o código Uniplay/PIN no campo de ativação. O código sozinho não é um endereço de site para abrir no navegador.",
+    };
+  }
+  if (server) {
+    return {
+      title: "Acessar o IPTV pelo computador",
+      description: "Este é o endereço de servidor ou portal retornado pela FUTEX. Se for um portal web, abra-o no navegador; se for um servidor IPTV, informe-o no player compatível junto com os outros dados de acesso.",
+      portalUrl,
+    };
+  }
+  return {
+    title: "Acessar o IPTV pelo computador",
+    description: request.recommendedApp
+      ? `Abra ${request.recommendedApp} no Windows e use os dados de acesso exibidos acima.`
+      : "Abra o player IPTV indicado pela FUTEX no Windows e escolha o método de login compatível com os campos exibidos acima.",
+  };
+}
+
+function PcAccessGuide({ request }: { request: TestRequest }) {
+  const guide = getPcAccessGuide(request);
+  if (!guide) return null;
+  return (
+    <div className="info-card pc-access-guide">
+      <div className="info-card-icon"><Laptop size={18} /></div>
+      <div>
+        <strong>{guide.title}</strong>
+        <p>{guide.description}</p>
+        {guide.portalUrl && <a className="text-button" href={guide.portalUrl} target="_blank" rel="noreferrer">Abrir endereço do teste</a>}
+        {request.appGuideUrl && isHttpUrl(request.appGuideUrl) && <a className="text-button" href={request.appGuideUrl} target="_blank" rel="noreferrer">Ver tutorial do aplicativo</a>}
+      </div>
+    </div>
+  );
 }
 
 function StatusPill({ status }: { status: RequestStatus }) {
@@ -1164,12 +1266,11 @@ function App() {
       );
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.message || "Não foi possível enviar a confirmação.");
-      const updated: TestRequest = {
-        ...flowRequest,
-        ...result,
-        appInstalled: installed,
-        status: result.status ?? (Array.isArray(result.accessDetails) && result.accessDetails.length > 0 || result.username || result.password || result.code ? "completed" : installed ? "running" : "awaiting_app"),
-      };
+      const candidate = { ...flowRequest, ...result, appInstalled: installed } as TestRequest;
+      const updated = normalizeTestRequest({
+        ...candidate,
+        status: result.status ?? (hasTestResult(candidate) ? "completed" : installed ? "running" : "awaiting_app"),
+      });
       setFlowRequest(updated);
       setRequests((current) => current.map((item) => item.id === updated.id ? updated : item));
       if (hasTestResult(updated)) {
@@ -1199,7 +1300,7 @@ function App() {
       const response = await apiRequest("/api/test-requests/" + encodeURIComponent(flowRequest.id));
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.message || "Não foi possível consultar o andamento.");
-      const updated: TestRequest = { ...flowRequest, ...result };
+      const updated = normalizeTestRequest({ ...flowRequest, ...result });
       setFlowRequest(updated);
       setRequests((current) => current.map((item) => item.id === updated.id ? updated : item));
       if (hasTestResult(updated)) setFlowStage("result");
@@ -1237,7 +1338,7 @@ function App() {
       const items = Array.isArray(data) ? data : data.items;
       if (Array.isArray(items)) {
         setRequests((current) => {
-          const serverItems = items as TestRequest[];
+          const serverItems = (items as TestRequest[]).map(normalizeTestRequest);
           const serverIds = new Set(serverItems.map((item) => item.id));
           const localDrafts = current.filter((item) => item.status === "draft" && !serverIds.has(item.id));
           return [...serverItems, ...localDrafts];
@@ -1399,8 +1500,9 @@ function App() {
   }
 
   function resumeRequest(request: TestRequest) {
-    setFlowRequest(request);
-    setFlowStage(hasTestResult(request) ? "result" : request.status === "awaiting_app" ? "install" : "waiting");
+    const normalized = normalizeTestRequest(request);
+    setFlowRequest(normalized);
+    setFlowStage(hasTestResult(normalized) ? "result" : normalized.status === "awaiting_app" ? "install" : "waiting");
     setSelectedRequest(null);
     setPage("new");
   }
@@ -1839,7 +1941,7 @@ function App() {
                     {flowStage === "waiting" && flowRequest && (
                       <>
                         <div className="flow-state-heading"><span className="step-number">04</span><div><h3>Solicitação em andamento</h3><p>Os dados foram enviados ao serviço de automação.</p></div><StatusPill status={flowRequest.status} /></div>
-                        <div className="waiting-state"><span className="waiting-state-icon"><LoaderCircle size={25} className="spin" /></span><strong>{flowRequest.status === "needs_human" ? "Ação manual necessária" : flowRequest.status === "failed" ? "Não foi possível concluir" : "Aguardando resposta da FUTEX"}</strong><p>{flowRequest.message || "Quando a FUTEX indicar o aplicativo ou retornar os dados do teste, eles aparecerão aqui."}</p></div>
+                        <div className="waiting-state"><span className="waiting-state-icon"><LoaderCircle size={25} className="spin" /></span><strong>{flowRequest.status === "needs_human" ? "Ação manual necessária" : flowRequest.status === "failed" ? "Não foi possível concluir" : "Aguardando resposta da FUTEX"}</strong><p>{flowRequest.message || "Quando a FUTEX indicar o aplicativo ou retornar os dados do teste, eles aparecerão aqui."}</p>{flowRequest.device === "Computador" && flowRequest.status === "needs_human" && <p className="detail-message">Sem um endereço de portal ou credenciais válidas, ainda não há como entrar no IPTV pelo PC.</p>}</div>
                         <div className="flow-wait-actions"><button className="secondary-button" type="button" onClick={() => void refreshFlowRequest()} disabled={refreshingFlow}>{refreshingFlow ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />} Atualizar status</button><button className="back-button" type="button" onClick={() => { setFlowStage("form"); setFlowRequest(null); }}>Voltar ao formulário</button></div>
                       </>
                     )}
@@ -1852,6 +1954,7 @@ function App() {
                           {getAccessDetails(flowRequest).map((detail, index) => <div className="credential-card" key={detail.label + "-" + index}><span>{detail.label}</span><strong>{detail.value}</strong><button type="button" onClick={() => void copyValue(detail.label, detail.value)}><Copy size={13} /> Copiar</button></div>)}
                         </div>
                         {getAccessDetails(flowRequest).length > 0 && <button className="primary-button copy-all-button" type="button" onClick={() => void copyResult(flowRequest)}><Copy size={15} /> Copiar todos os dados</button>}
+                        {flowRequest.device === "Computador" && <PcAccessGuide request={flowRequest} />}
                         <div className="result-note"><Clock3 size={16} /><p>Seu teste foi gerado pelo sistema FUTEX. Copie as credenciais e informe no aplicativo indicado. Tudo fica organizado no histórico do IPTV Flow.</p></div>
                         <button className="back-button" type="button" onClick={() => { setFlowStage("form"); setFlowRequest(null); setPage("history"); }}>Concluir e abrir histórico</button>
                       </>

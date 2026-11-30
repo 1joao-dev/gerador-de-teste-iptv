@@ -71,7 +71,9 @@ export function extractDuration(text) {
   return match?.[1]?.trim() || undefined;
 }
 
-const knownStandaloneLabels = /^(c[oó]digo(?: de acesso| uniplay| de ativa[cç][aã]o)?|usu[aá]rio|login|senha|password|url|url do servidor|server url|portal url|servidor|server|host|portal|dns|mac(?: address)?|pin|playlist|lista m3u|m3u(?: url)?|device id|device key|client id|account id|token|key|chave|serial|porta|username|e-?mail|link)$/i;
+const knownAccessLabels = /^(c[oó]digo(?: de acesso| uniplay| de ativa[cç][aã]o)?|usu[aá]rio|login|senha|password|url(?: de acesso| do servidor| do portal| do player)?|server url|portal url|servidor|server|host|portal|dns|mac(?: address)?|pin|playlist|lista m3u|m3u(?: url)?|device id|device key|client id|account id|token|key|chave|serial|porta|username|e-?mail|email|link(?: de acesso| do teste)?|endereço(?: do servidor| do portal)?|endereco(?: do servidor| do portal)?|xtream codes|duração|duracao|validade|expiração|expiracao)$/i;
+
+const credentialLabels = /^(c[oó]digo(?: de acesso| uniplay| de ativa[cç][aã]o)?|usu[aá]rio|login|senha|password|url(?: de acesso| do servidor| do portal| do player)?|server url|portal url|servidor|server|host|portal|dns|mac(?: address)?|pin|playlist|lista m3u|m3u(?: url)?|device id|device key|client id|account id|token|key|chave|serial|porta|username|e-?mail|email|link(?: de acesso| do teste)?|endereço(?: do servidor| do portal)?|endereco(?: do servidor| do portal)?|xtream codes|dados de acesso)$/i;
 
 function cleanLabel(value) {
   return value.replace(/^[\s•\-–—📌🔑✅☑️]+/u, "").replace(/[*_]+/g, "").trim();
@@ -79,6 +81,15 @@ function cleanLabel(value) {
 
 function cleanValue(value) {
   return value.replace(/^[\s•\-–—📌🔑✅☑️]+/u, "").replace(/[*_]+/g, "").trim();
+}
+
+function isHttpUrl(value) {
+  try {
+    const url = new URL(String(value || "").trim());
+    return (url.protocol === "http:" || url.protocol === "https:") && Boolean(url.hostname);
+  } catch {
+    return false;
+  }
 }
 
 export function extractAccessDetails(text) {
@@ -113,7 +124,8 @@ export function extractAccessDetails(text) {
     const normalizedValue = cleanValue(value);
     const key = normalizedLabel.toLowerCase();
     if (!normalizedLabel || !normalizedValue || normalizedLabel.length > 64 || normalizedValue.length > 1200) return;
-    if (/^(seus dados de acesso|dados de acesso|dados do teste|acesso liberado|teste gerado)$/i.test(normalizedLabel)) return;
+    if (!knownAccessLabels.test(normalizedLabel)) return;
+    if (/^(?:duração|duracao|validade|expiração|expiracao)$/i.test(normalizedLabel) && !/^[0-9]{1,3}\s*(?:horas?|h|minutos?|min|dias?)$/i.test(normalizedValue)) return;
     if (seen.has(key)) {
       const existing = details.find((item) => item.label.toLowerCase() === key);
       if (existing && existing.value !== normalizedValue) existing.value += "\n" + normalizedValue;
@@ -126,32 +138,38 @@ export function extractAccessDetails(text) {
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index].replace(/^[🔑✅☑️📌\s]+/u, "").trim();
     if (!line || /^(seus dados de acesso|dados de acesso|dados do teste|acesso liberado|teste gerado|pronto!?|seu teste já está ativo)/i.test(line)) continue;
-    if (/^https?:\/\//i.test(line)) continue;
+
+    const inlineUrl = line.match(/^(?:seus dados de acesso|dados de acesso|dados do teste|acesso liberado|aqui estão os dados)\s*[:\-]\s*(https?:\/\/\S+)$/i);
+    if (inlineUrl && isHttpUrl(inlineUrl[1])) {
+      add("URL de acesso", inlineUrl[1]);
+      continue;
+    }
+
+    if (/^https?:\/\//i.test(line)) {
+      if (isHttpUrl(line)) add("URL de acesso", line);
+      continue;
+    }
 
     const pair = line.match(/^([^:=]{2,64})\s*[:=]\s*(.+)$/);
     if (pair) {
-      add(pair[1], pair[2]);
+      if (knownAccessLabels.test(cleanLabel(pair[1]))) add(pair[1], pair[2]);
       continue;
     }
 
     const label = cleanLabel(line).replace(/[:=]+$/, "");
-    if ((knownStandaloneLabels.test(label) || /[:=]$/.test(line)) && lines[index + 1]) {
+    if (knownAccessLabels.test(label) && lines[index + 1]) {
       const next = lines[index + 1].replace(/^[🔑✅☑️📌\s]+/u, "").trim();
-      if (next && !knownStandaloneLabels.test(cleanLabel(next))) {
+      if (next && !knownAccessLabels.test(cleanLabel(next)) && !/^(se precisar de ajuda|qualquer dúvida|qualquer duvida)/i.test(next)) {
         add(label, next);
         index += 1;
       }
     }
   }
 
-  // Alguns atendimentos apresentam o bloco final sem rótulos (por exemplo,
-  // uma única URL ou playlist). Mantém o texto integral em vez de inventar campos.
+  // Um bloco sem rótulos só é aceito quando contém uma URL real, nunca texto genérico do atendimento.
   if (details.length === 0) {
-    const fallback = lines
-      .filter((line) => !/^(seus dados de acesso|dados de acesso|dados do teste|acesso liberado|teste gerado|pronto!?|seu teste já está ativo)/i.test(line))
-      .join("\n")
-      .trim();
-    if (fallback) details.push({ label: "Dados de acesso", value: fallback });
+    const urls = lines.filter((line) => isHttpUrl(line));
+    if (urls.length === 1) details.push({ label: "Dados de acesso", value: urls[0] });
   }
 
   return details;
@@ -159,7 +177,12 @@ export function extractAccessDetails(text) {
 
 export function extractResult(text) {
   const accessDetails = extractAccessDetails(text);
-  if (accessDetails.length === 0) return undefined;
+  const hasCredentials = accessDetails.some(({ label, value }) => {
+    if (!credentialLabels.test(label)) return false;
+    if (/^dados de acesso$/i.test(label)) return isHttpUrl(value);
+    return Boolean(value?.trim()) && !/^(?:duração|duracao|validade|expiração|expiracao)$/i.test(label);
+  });
+  if (!hasCredentials) return undefined;
 
   const activeMatch = lastMatch(text, [
     /pronto!\s*seu teste já está ativo[^\n]*/gi,

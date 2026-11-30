@@ -56,7 +56,7 @@ test("preserva o bloco final quando a FUTEX não usa rótulos", () => {
   ].join("\n");
 
   assert.deepEqual(extractAccessDetails(text), [
-    { label: "Dados de acesso", value: "https://lista.exemplo/cliente/abc.m3u" },
+    { label: "URL de acesso", value: "https://lista.exemplo/cliente/abc.m3u" },
   ]);
 });
 
@@ -104,3 +104,48 @@ test("reconhece variações de recomendação da FUTEX para Apple", () => {
   );
 });
 
+
+
+test("não marca como concluído quando a FUTEX mostra apenas uma mensagem de suporte", () => {
+  const text = [
+    "Pronto! Seu teste já está ativo.",
+    "Seus dados de acesso:",
+    "Se precisar de ajuda, é só chamar 👍",
+  ].join("\n");
+
+  assert.deepEqual(extractAccessDetails(text), []);
+  assert.equal(extractResult(text), undefined);
+});
+
+test("ignora frases de conversa que parecem pares rótulo e valor", () => {
+  const text = [
+    "Pronto! Seu teste já está ativo.",
+    "Seus dados de acesso:",
+    "Se precisar de ajuda: é só chamar 👍",
+  ].join("\n");
+
+  assert.deepEqual(extractAccessDetails(text), []);
+  assert.equal(extractResult(text), undefined);
+});
+
+test("não considera somente a duração como credencial de acesso", () => {
+  const text = [
+    "Pronto! Seu teste já está ativo.",
+    "Seus dados de acesso:",
+    "Duração: 6 horas",
+  ].join("\n");
+
+  assert.deepEqual(extractAccessDetails(text), [
+    { label: "Duração", value: "6 horas" },
+  ]);
+  assert.equal(extractResult(text), undefined);
+});
+
+test("extrai URL de acesso quando ela vem na mesma linha do título", () => {
+  const text = "Seus dados de acesso: https://portal.exemplo/login";
+
+  assert.deepEqual(extractAccessDetails(text), [
+    { label: "URL de acesso", value: "https://portal.exemplo/login" },
+  ]);
+  assert.equal(extractResult(text).status, "completed");
+});

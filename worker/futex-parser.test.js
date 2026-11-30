@@ -4,6 +4,7 @@ import {
   extractAccessDetails,
   extractDuration,
   extractRecommendedApp,
+  getPreferredFutexOption,
   extractResult,
 } from "./futex-parser.js";
 
@@ -148,4 +149,22 @@ test("extrai URL de acesso quando ela vem na mesma linha do título", () => {
     { label: "URL de acesso", value: "https://portal.exemplo/login" },
   ]);
   assert.equal(extractResult(text).status, "completed");
+});
+
+
+test("prefere Lista M3U para continuar testes FUTEX em computador", () => {
+  const options = [
+    "Fire Stick",
+    "Xbox",
+    "XCIPTV",
+    "IPTV Smarters",
+    "Lista M3U",
+    "SS IPTV",
+    "Duplecast",
+    "⬅️ Voltar",
+  ];
+
+  assert.equal(getPreferredFutexOption("Computador", options), "Lista M3U");
+  assert.equal(getPreferredFutexOption("Smart TV", options), undefined);
+  assert.equal(getPreferredFutexOption("Computador", ["XCIPTV", "SS IPTV"]), undefined);
 });

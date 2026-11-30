@@ -621,13 +621,14 @@ export async function startFutexSession(payload) {
 
     await waitForText(scope, /onde.{0,60}assistir|qual.{0,40}dispositivo|em qual.{0,40}assistir|selecione.{0,40}dispositivo/i, 25_000);
 
-    // O fluxo de iPhone/iPad pode pular a pergunta de marca: o próprio dispositivo
-    // já identifica Apple. Aguarda a próxima resposta e só envia a marca se a FUTEX
-    // realmente solicitar essa informação.
+    // iPhone/iPad e Computador não pedem marca no formulário do IPTV Flow.
+    // Após selecionar o dispositivo, só responde à FUTEX se ela realmente solicitar
+    // uma informação adicional; para Computador, a resposta padrão é "Não se aplica".
     session.scope = scope;
     const isAppleDevice = /iphone|ipad/i.test(payload.device) || /apple/i.test(payload.brand);
+    const isComputerDevice = /^computador$/i.test(String(payload.device || "").trim());
 
-    if (isAppleDevice) {
+    if (isAppleDevice || isComputerDevice) {
       const beforeDeviceChoice = await readFutexConversation(session);
       await clickChoiceAny(scope, deviceChoiceLabels(payload.device));
       await waitForFutexBotReply(session, beforeDeviceChoice.chatBotCount, 25_000);
@@ -639,7 +640,7 @@ export async function startFutexSession(payload) {
       const asksForBrand = /qual.{0,50}(?:marca|fabricante)|(?:marca|fabricante).{0,50}(?:aparelho|dispositivo|celular)/i
         .test(latestBotMessage);
 
-      if (asksForBrand) {
+      if (asksForBrand && isAppleDevice) {
         const normalize = (value) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
         const brandOption = afterDeviceChoice.chatOptions.find(
           (option) => normalize(option) === normalize(payload.brand),
@@ -657,6 +658,24 @@ export async function startFutexSession(payload) {
             await waitForFutexBotReply(session, beforeOtherChoice, 25_000);
           }
           await sendChatMessage(scope, payload.brand);
+        }
+      } else if (asksForBrand && isComputerDevice) {
+        const notApplicableOption = afterDeviceChoice.chatOptions.find(
+          (option) => /não se aplica|sem marca|não tenho/i.test(option),
+        );
+
+        if (notApplicableOption) {
+          const beforeBrandChoice = afterDeviceChoice.chatBotCount;
+          await clickChoice(scope, notApplicableOption);
+          await waitForFutexBotReply(session, beforeBrandChoice, 25_000);
+        } else {
+          const otherOption = afterDeviceChoice.chatOptions.find((option) => /^outra(?:\s*\(.*\))?$/i.test(option));
+          if (otherOption) {
+            const beforeOtherChoice = afterDeviceChoice.chatBotCount;
+            await clickChoice(scope, otherOption);
+            await waitForFutexBotReply(session, beforeOtherChoice, 25_000);
+          }
+          await sendChatMessage(scope, "Não se aplica");
         }
       }
     } else {

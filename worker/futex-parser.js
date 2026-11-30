@@ -62,6 +62,26 @@ export function extractRecommendedApp(text) {
   return candidates.at(-1)?.candidate;
 }
 
+export function getPreferredFutexOption(device, options = []) {
+  const normalizedDevice = String(device || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase();
+
+  if (normalizedDevice !== "computador" || !Array.isArray(options)) return undefined;
+
+  return options.find((option) => {
+    const normalizedOption = String(option || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+    return normalizedOption === "lista m3u";
+  });
+}
+
 export function extractDuration(text) {
   const match = lastMatch(text, [
     /duração(?: do teste)?\s*[:\-]?\s*([0-9]+\s*(?:horas?|h|minutos?|min))/gi,

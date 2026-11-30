@@ -131,21 +131,37 @@ async function waitForInitialChat(session, timeout = 20_000) {
   return latest;
 }
 
-async function clickChoice(scope, label) {
+async function waitForChoiceEnabled(scope, label, timeout = 30_000) {
   const matcher = new RegExp(escapeRegExp(label), "i");
   const button = scope.getByRole("button", { name: matcher }).last();
-  if (await button.isVisible().catch(() => false) && await button.isEnabled().catch(() => false)) {
-    await button.click({ timeout: 5_000 });
-    return;
+  const deadline = Date.now() + timeout;
+  let wasVisible = false;
+
+  while (Date.now() < deadline) {
+    wasVisible = await button.isVisible().catch(() => false);
+    if (wasVisible && await button.isEnabled().catch(() => false)) return button;
+    await scope.waitForTimeout(250).catch(() => undefined);
   }
 
-  const exactText = scope.getByText(matcher, { exact: true }).last();
-  if (await exactText.isVisible().catch(() => false)) {
-    await exactText.click({ timeout: 5_000 });
-    return;
+  const state = await button.evaluate((element) => ({
+    disabled: Boolean(element.disabled),
+    ariaDisabled: element.getAttribute("aria-disabled"),
+    className: element.getAttribute("class"),
+  })).catch(() => undefined);
+
+  if (!wasVisible) {
+    throw new Error("A opção \"" + label + "\" não ficou visível no atendimento da FUTEX.");
   }
 
-  throw new Error("A opção \"" + label + "\" não apareceu no atendimento da FUTEX.");
+  throw new Error(
+    "A opção \"" + label + "\" apareceu, mas continuou desabilitada pela FUTEX após " +
+    Math.round(timeout / 1000) + " segundos. Estado: " + JSON.stringify(state || {}),
+  );
+}
+
+async function clickChoice(scope, label) {
+  const button = await waitForChoiceEnabled(scope, label);
+  await button.click({ timeout: 5_000 });
 }
 
 async function clickChoiceAny(scope, labels) {

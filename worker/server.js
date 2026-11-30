@@ -473,11 +473,12 @@ app.post("/api/test-requests", async (req, res) => {
   const manualChat = req.body?.manualChat === true;
   const { customerName, contact, device, brand } = req.body || {};
   const phoneDigits = String(contact || "").replace(/\D/g, "");
+  const brandRequired = String(device || "").trim().toLowerCase() !== "computador";
   if (!manualChat && (
     typeof customerName !== "string" || customerName.trim().length < 2 ||
     phoneDigits.length < 10 || phoneDigits.length > 13 ||
     typeof device !== "string" || device.trim().length < 2 ||
-    typeof brand !== "string" || brand.trim().length < 1
+    (brandRequired && (typeof brand !== "string" || brand.trim().length < 1))
   )) {
     return res.status(400).json({ message: "Informe nome, WhatsApp, dispositivo e marca válidos." });
   }
@@ -504,7 +505,7 @@ app.post("/api/test-requests", async (req, res) => {
     customerName: manualChat ? "Atendimento FUTEX" : customerName.trim().slice(0, 100),
     contact: manualChat ? "" : String(contact).trim().slice(0, 30),
     device: manualChat ? "A definir no atendimento" : device.trim().slice(0, 60),
-    brand: manualChat ? "A definir no atendimento" : brand.trim().slice(0, 60),
+    brand: manualChat ? "A definir no atendimento" : typeof brand === "string" ? brand.trim().slice(0, 60) : "",
     manualChat,
     autoConfirmInstall: !manualChat && req.body?.autoConfirmInstall === true,
     status: "queued",

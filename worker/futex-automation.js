@@ -1,5 +1,5 @@
 import { chromium } from "playwright";
-import { extractRecommendedApp, extractResult } from "./futex-parser.js";
+import { extractRecommendedApp, extractResult, getPreferredFutexOption } from "./futex-parser.js";
 
 const FUTEX_URL = process.env.FUTEX_URL || "https://futex.com.br/teste/";
 const HEADLESS = process.env.FUTEX_HEADLESS !== "false";
@@ -515,7 +515,13 @@ export async function readFutexConversation(session) {
       const text = rawText.replace(/\n\d{1,2}:\d{2}\s*$/, "").trim();
       return {
         id: "futex-" + index + "-" + text.slice(0, 24),
-        role: /\buser\b/i.test(className) ? "user" : "assistant",
+        role: /\buser\b|\bclient\b|\bcustomer\b|\boutgoing\b|\bsent\b/i.test(className)
+          ? "user"
+          : /\bbot\b|\bassistant\b|\bincoming\b/i.test(className)
+            ? "assistant"
+            : /\bsystem\b/i.test(className)
+              ? "system"
+              : "unknown",
         text,
       };
     }).filter((item) => item.text && !/^\d{1,2}:\d{2}\s*1×?$/i.test(item.text)).slice(-80);
@@ -699,7 +705,16 @@ export async function startFutexSession(payload) {
       const asksForBrand = /qual.{0,50}(?:marca|fabricante)|(?:marca|fabricante).{0,50}(?:aparelho|dispositivo|celular)/i
         .test(latestBotMessage);
 
-      if (asksForBrand && isAppleDevice) {
+      if (isComputerDevice) {
+        // Para computador, a FUTEX oferece vários players. Lista M3U é a opção
+        // mais compatível com Windows e permite usar VLC ou qualquer player M3U.
+        const playerOption = getPreferredFutexOption(payload.device, afterDeviceChoice.chatOptions);
+        if (playerOption) {
+          const beforePlayerChoice = await readFutexConversation(session);
+          await clickChoice(scope, playerOption);
+          await waitForFutexBotReply(session, beforePlayerChoice.chatBotCount, 25_000);
+        }
+      } else if (asksForBrand && isAppleDevice) {
         const normalize = (value) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
         const brandOption = afterDeviceChoice.chatOptions.find(
           (option) => normalize(option) === normalize(payload.brand),
@@ -718,26 +733,6 @@ export async function startFutexSession(payload) {
           }
           const beforeBrandMessage = await readFutexConversation(session);
           await sendChatMessage(scope, payload.brand);
-          await waitForFutexBotReply(session, beforeBrandMessage.chatBotCount, 25_000);
-        }
-      } else if (asksForBrand && isComputerDevice) {
-        const notApplicableOption = afterDeviceChoice.chatOptions.find(
-          (option) => /não se aplica|sem marca|não tenho/i.test(option),
-        );
-
-        if (notApplicableOption) {
-          const beforeBrandChoice = afterDeviceChoice.chatBotCount;
-          await clickChoice(scope, notApplicableOption);
-          await waitForFutexBotReply(session, beforeBrandChoice, 25_000);
-        } else {
-          const otherOption = afterDeviceChoice.chatOptions.find((option) => /^outra(?:\s*\(.*\))?$/i.test(option));
-          if (otherOption) {
-            const beforeOtherChoice = afterDeviceChoice.chatBotCount;
-            await clickChoice(scope, otherOption);
-            await waitForFutexBotReply(session, beforeOtherChoice, 25_000);
-          }
-          const beforeBrandMessage = await readFutexConversation(session);
-          await sendChatMessage(scope, "Não se aplica");
           await waitForFutexBotReply(session, beforeBrandMessage.chatBotCount, 25_000);
         }
       }

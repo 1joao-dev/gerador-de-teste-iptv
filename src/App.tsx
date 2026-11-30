@@ -234,6 +234,7 @@ const DEVICE_OPTIONS = [
 ] as const;
 
 const BRAND_OPTIONS = ["Samsung", "LG", "TCL", "Sony", "Philips", "Panasonic", "Philco", "AOC", "Roku", "Outra"];
+const DEVICES_WITHOUT_BRAND = new Set(["iPhone / iPad", "Computador"]);
 
 function FlowMark({ size = 32 }: { size?: number }) {
   return (
@@ -1085,11 +1086,12 @@ function App() {
     setForm((current) => {
       if (field === "device") {
         const isAppleDevice = value === "iPhone / iPad";
+        const hidesBrand = DEVICES_WITHOUT_BRAND.has(value);
         return {
           ...current,
           device: value,
-          brand: isAppleDevice ? "Apple" : current.brand === "Apple" ? "" : current.brand,
-          brandOther: isAppleDevice ? "" : current.brandOther,
+          brand: isAppleDevice ? "Apple" : hidesBrand || current.brand === "Apple" ? "" : current.brand,
+          brandOther: hidesBrand ? "" : current.brandOther,
         };
       }
 
@@ -1107,12 +1109,13 @@ function App() {
     const phoneDigits = contact.replace(/\D/g, "");
     const device = form.device;
     const isAppleDevice = device === "iPhone / iPad";
-    const brand = isAppleDevice ? "Apple" : form.brand === "Outra" ? form.brandOther.trim() : form.brand;
+    const requiresBrand = !DEVICES_WITHOUT_BRAND.has(device);
+    const brand = isAppleDevice ? "Apple" : device === "Computador" ? "" : form.brand === "Outra" ? form.brandOther.trim() : form.brand;
 
     if (customerName.length < 2) { setToast("Informe seu nome para continuar."); return; }
     if (phoneDigits.length < 10 || phoneDigits.length > 11) { setToast("Informe um WhatsApp válido com DDD."); return; }
     if (!device) { setToast("Selecione onde você vai assistir."); return; }
-    if (!isAppleDevice && !brand) { setToast("Selecione a marca do aparelho."); return; }
+    if (requiresBrand && !brand) { setToast("Selecione a marca do aparelho."); return; }
     if (!automationReady) {
       setToast(workerHealth === "offline" ? "Worker offline. Verifique o servidor de automação." : "A automação ainda não está ativa no servidor.");
       return;
@@ -1744,7 +1747,7 @@ function App() {
                     <div className="recent-list">
                       {requests.slice(0, 5).map((request) => <button className="recent-row" key={request.id} onClick={() => { setSelectedRequest(request); setPage("history"); }}>
                         <span className="recent-device">{request.device === "Smart TV" ? <Tv size={17} /> : <Monitor size={17} />}</span>
-                        <span className="recent-main"><strong>{request.customerName || request.device}</strong><small>{request.device} · {request.brand}</small></span>
+                        <span className="recent-main"><strong>{request.customerName || request.device}</strong><small>{request.brand ? `${request.device} · ${request.brand}` : request.device}</small></span>
                         <span className="recent-date">{formatDate(request.createdAt)}</span>
                         <StatusPill status={request.status} />
                         <ChevronRight className="recent-chevron" size={15} />
@@ -1798,7 +1801,7 @@ function App() {
                           </button>;
                         })}
                       </div>
-                      {form.device !== "iPhone / iPad" && <>
+                      {!DEVICES_WITHOUT_BRAND.has(form.device) && <>
                         <div className="form-separator" />
                         <div className="form-section-heading"><span className="step-number">03</span><div><h3>Marca do aparelho</h3><p>Selecione a marca para receber a indicação correta.</p></div></div>
                         <div className="brand-grid">
@@ -1826,7 +1829,7 @@ function App() {
                     {flowStage === "install" && flowRequest && (
                       <>
                         <div className="flow-state-heading"><span className="step-number">04</span><div><h3>Aplicativo recomendado</h3><p>Esta é a etapa de instalação mostrada pela FUTEX.</p></div><StatusPill status="awaiting_app" /></div>
-                        <div className="app-recommendation-card"><span className="app-recommendation-icon"><Monitor size={24} /></span><div><small>APLICATIVO INDICADO</small><strong>{flowRequest.recommendedApp}</strong><p>Para {flowRequest.device}{flowRequest.device === "iPhone / iPad" ? "" : " " + flowRequest.brand}.</p></div></div>
+                        <div className="app-recommendation-card"><span className="app-recommendation-icon"><Monitor size={24} /></span><div><small>APLICATIVO INDICADO</small><strong>{flowRequest.recommendedApp}</strong><p>Para {flowRequest.device}{flowRequest.brand ? " " + flowRequest.brand : ""}.</p></div></div>
                         <p className="detail-message">Instale o aplicativo recomendado no aparelho. Você não precisa abrir o site FUTEX: continue o atendimento por aqui.</p>
                         {flowRequest.message && <p className="detail-message">{flowRequest.message}</p>}
                         <div className="flow-question"><strong>Conseguiu instalar o {flowRequest.recommendedApp}?</strong><p>Responda aqui no IPTV Flow. A automação continuará no servidor, sem abrir o site FUTEX no seu celular.</p></div>
@@ -1874,11 +1877,11 @@ function App() {
                 <div className="history-toolbar"><div className="search-box"><Search size={17} /><input value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="Buscar por cliente, aparelho ou marca..." /></div><button className="filter-button" onClick={() => void refreshHistory()}><RefreshCw size={15} /> Atualizar</button></div>
                 {filteredRequests.length === 0 ? <div className="empty-state history-empty"><div className="empty-icon"><Search size={22} /></div><strong>{requests.length ? "Nenhum resultado encontrado" : "Seu histórico está vazio"}</strong><p>{requests.length ? "Tente buscar por outro termo." : "As solicitações criadas aparecerão aqui."}</p>{!requests.length && <button className="secondary-button" onClick={() => navigate("new")}><Plus size={15} /> Criar solicitação</button>}</div> : (
                   <div className="table-wrap"><table><thead><tr><th>CLIENTE / ID</th><th>DISPOSITIVO</th><th>CELULAR</th><th>DATA</th><th>STATUS</th><th /></tr></thead><tbody>
-                    {filteredRequests.map((request) => <tr key={request.id} onClick={() => setSelectedRequest(request)} className="clickable-row"><td><strong>{request.customerName || "Sem identificação"}</strong><small>{request.id.slice(0, 13)}</small></td><td>{request.brand} · {request.device}</td><td>{request.contact}</td><td>{formatDate(request.createdAt)}</td><td><StatusPill status={request.status} /></td><td><button className="row-more" aria-label="Ver detalhes"><ChevronRight size={16} /></button></td></tr>)}
+                    {filteredRequests.map((request) => <tr key={request.id} onClick={() => setSelectedRequest(request)} className="clickable-row"><td><strong>{request.customerName || "Sem identificação"}</strong><small>{request.id.slice(0, 13)}</small></td><td>{request.brand ? `${request.brand} · ${request.device}` : request.device}</td><td>{request.contact}</td><td>{formatDate(request.createdAt)}</td><td><StatusPill status={request.status} /></td><td><button className="row-more" aria-label="Ver detalhes"><ChevronRight size={16} /></button></td></tr>)}
                   </tbody></table></div>
                 )}
               </section>
-              {selectedRequest && <section className="panel detail-panel"><div className="panel-heading"><div><h3>Detalhes da solicitação</h3><p>{selectedRequest.id}</p></div><button className="icon-button" onClick={() => setSelectedRequest(null)} aria-label="Fechar detalhes"><X size={17} /></button></div><div className="detail-grid"><div><span>Cliente</span><strong>{selectedRequest.customerName || "Não informado"}</strong></div><div><span>Contato</span><strong>{selectedRequest.contact || "Não informado"}</strong></div><div><span>Dispositivo</span><strong>{selectedRequest.device}</strong></div><div><span>Marca</span><strong>{selectedRequest.brand}</strong></div><div><span>Status</span><StatusPill status={selectedRequest.status} /></div></div>{selectedRequest.message && <p className="detail-message">{selectedRequest.message}</p>}{(hasTestResult(selectedRequest) || selectedRequest.recommendedApp) && <div className="result-box"><div><strong>{selectedRequest.resultTitle || "Dados retornados pelo serviço"}</strong><button className="text-button" onClick={() => void copyResult(selectedRequest)}><Copy size={14} /> Copiar</button></div>{selectedRequest.recommendedApp && <p>Aplicativo: <b>{selectedRequest.recommendedApp}</b></p>}{getAccessDetails(selectedRequest).map((detail, index) => <p key={detail.label + "-" + index}>{detail.label}: <b>{detail.value}</b></p>)}{selectedRequest.duration && <p>Duração: <b>{selectedRequest.duration}</b></p>}</div>}{["queued", "running", "awaiting_app"].includes(selectedRequest.status) && <button className="secondary-button" type="button" onClick={() => resumeRequest(selectedRequest)}><Activity size={14} /> {selectedRequest.status === "awaiting_app" ? "Continuar atendimento" : "Acompanhar solicitação"}</button>}</section>}
+              {selectedRequest && <section className="panel detail-panel"><div className="panel-heading"><div><h3>Detalhes da solicitação</h3><p>{selectedRequest.id}</p></div><button className="icon-button" onClick={() => setSelectedRequest(null)} aria-label="Fechar detalhes"><X size={17} /></button></div><div className="detail-grid"><div><span>Cliente</span><strong>{selectedRequest.customerName || "Não informado"}</strong></div><div><span>Contato</span><strong>{selectedRequest.contact || "Não informado"}</strong></div><div><span>Dispositivo</span><strong>{selectedRequest.device}</strong></div>{selectedRequest.brand && <div><span>Marca</span><strong>{selectedRequest.brand}</strong></div>}<div><span>Status</span><StatusPill status={selectedRequest.status} /></div></div>{selectedRequest.message && <p className="detail-message">{selectedRequest.message}</p>}{(hasTestResult(selectedRequest) || selectedRequest.recommendedApp) && <div className="result-box"><div><strong>{selectedRequest.resultTitle || "Dados retornados pelo serviço"}</strong><button className="text-button" onClick={() => void copyResult(selectedRequest)}><Copy size={14} /> Copiar</button></div>{selectedRequest.recommendedApp && <p>Aplicativo: <b>{selectedRequest.recommendedApp}</b></p>}{getAccessDetails(selectedRequest).map((detail, index) => <p key={detail.label + "-" + index}>{detail.label}: <b>{detail.value}</b></p>)}{selectedRequest.duration && <p>Duração: <b>{selectedRequest.duration}</b></p>}</div>}{["queued", "running", "awaiting_app"].includes(selectedRequest.status) && <button className="secondary-button" type="button" onClick={() => resumeRequest(selectedRequest)}><Activity size={14} /> {selectedRequest.status === "awaiting_app" ? "Continuar atendimento" : "Acompanhar solicitação"}</button>}</section>}
             </section>
           )}
 

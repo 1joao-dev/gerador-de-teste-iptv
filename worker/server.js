@@ -713,6 +713,7 @@ const expiryTimer = setInterval(() => {
       closeSessionForJob(id, session);
       updateJob(id, {
         status: "needs_human",
+        chatOptions: [],
         message: "O atendimento expirou por tempo de inatividade. Inicie uma nova solicitação.",
       });
     }

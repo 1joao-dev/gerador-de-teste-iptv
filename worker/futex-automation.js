@@ -198,6 +198,19 @@ async function clickChoice(scope, label) {
 }
 
 async function clickChoiceAny(scope, labels) {
+  let lastError;
+  for (const label of labels) {
+    try {
+      await clickChoice(scope, label);
+      return label;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError || new Error("Nenhuma das opções esperadas apareceu na FUTEX.");
+}
+
+async function clickCurrentChoiceAny(scope, labels) {
   const choices = scope.locator(".messages .options .chip, .messages .cta");
   const available = await choices.evaluateAll((elements) =>
     elements.map((element) => (element.innerText || element.textContent || "").trim()).filter(Boolean),
@@ -833,7 +846,7 @@ export async function startFutexSession(payload, onProgress = () => {}) {
       // Android, Roku, TV Box, Fire Stick e Xbox podem seguir etapas diferentes.
       // Só responde à marca se a FUTEX realmente fizer essa pergunta.
       const beforeDeviceChoice = await readFutexConversation(session);
-      await clickChoiceAny(scope, getDeviceChoiceLabels(payload.device));
+      await clickCurrentChoiceAny(scope, getDeviceChoiceLabels(payload.device));
       await waitForFutexBotReply(session, beforeDeviceChoice.chatBotCount, 25_000);
 
       const afterDeviceChoice = await readFutexConversation(session);
@@ -847,7 +860,12 @@ export async function startFutexSession(payload, onProgress = () => {}) {
         const brand = String(payload.brand || "").trim();
         if (!brand) throw new Error("A FUTEX pediu a marca do aparelho, mas nenhuma marca foi informada.");
 
-        const brandOption = matchFutexOption(afterDeviceChoice.chatOptions, [brand]);
+        const brandLabels = brand === "Amazon"
+          ? ["Amazon", "Amazon Fire TV", "Fire TV"]
+          : brand === "Microsoft"
+            ? ["Microsoft", "Xbox"]
+            : [brand];
+        const brandOption = matchFutexOption(afterDeviceChoice.chatOptions, brandLabels);
         if (brandOption) {
           const beforeBrandChoice = await readFutexConversation(session);
           reportProgress("Confirmando a marca do aparelho na FUTEX.");
@@ -856,9 +874,7 @@ export async function startFutexSession(payload, onProgress = () => {}) {
         } else {
           const otherOption = matchFutexOption(afterDeviceChoice.chatOptions, ["Outra", "Outra (digitar)", "Outros"]);
           if (otherOption) {
-            const beforeOtherChoice = await readFutexConversation(session);
             await clickChoice(scope, otherOption);
-            await waitForFutexBotReply(session, beforeOtherChoice.chatBotCount, 25_000);
           }
 
           const beforeBrandMessage = await readFutexConversation(session);

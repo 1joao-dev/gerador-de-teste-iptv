@@ -500,16 +500,8 @@ export async function startFutexManualSession() {
   const page = await context.newPage();
   page.setDefaultTimeout(12_000);
   const session = { context, page, closed: false };
-  const reportProgress = (message) => {
-    try {
-      if (typeof onProgress === "function") onProgress(message);
-    } catch {
-      // Atualizar o painel nunca deve interromper a automação.
-    }
-  };
 
   try {
-    reportProgress("Conectando ao atendimento da FUTEX.");
     await page.goto(FUTEX_URL, { waitUntil: "domcontentloaded", timeout: 35_000 });
     const scope = await findChatScope(page);
     const input = scope.locator('textarea[aria-label="Mensagem"], textarea').last();
@@ -699,8 +691,16 @@ export async function startFutexSession(payload, onProgress = () => {}) {
   page.setDefaultTimeout(12_000);
 
   const session = { context, page, closed: false };
+  const reportProgress = (message) => {
+    try {
+      if (typeof onProgress === "function") onProgress(message);
+    } catch {
+      // Atualizar o painel nunca deve interromper a automação.
+    }
+  };
 
   try {
+    reportProgress("Conectando ao atendimento da FUTEX.");
     await page.goto(FUTEX_URL, { waitUntil: "domcontentloaded", timeout: 35_000 });
     await page.waitForTimeout(2_000);
 

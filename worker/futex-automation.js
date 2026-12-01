@@ -1,5 +1,11 @@
 import { chromium } from "playwright";
-import { extractRecommendedApp, extractResult, getPreferredFutexOption } from "./futex-parser.js";
+import {
+  extractRecommendedApp,
+  extractResult,
+  getDeviceChoiceLabels,
+  getPreferredFutexOption,
+  matchFutexOption,
+} from "./futex-parser.js";
 
 const FUTEX_URL = process.env.FUTEX_URL || "https://futex.com.br/teste/";
 const HEADLESS = process.env.FUTEX_HEADLESS !== "false";
@@ -192,16 +198,17 @@ async function clickChoice(scope, label) {
 }
 
 async function clickChoiceAny(scope, labels) {
-  let lastError;
-  for (const label of labels) {
-    try {
-      await clickChoice(scope, label);
-      return label;
-    } catch (error) {
-      lastError = error;
-    }
+  const choices = scope.locator(".messages .options .chip, .messages .cta");
+  const available = await choices.evaluateAll((elements) =>
+    elements.map((element) => (element.innerText || element.textContent || "").trim()).filter(Boolean),
+  ).catch(() => []);
+  const matched = matchFutexOption(available, labels);
+  if (!matched) {
+    const shown = available.length ? " Opções disponíveis: " + available.join(" | ") + "." : "";
+    throw new Error("A FUTEX não apresentou a opção esperada (" + labels.join(" / ") + ")." + shown);
   }
-  throw lastError || new Error("Nenhuma das opções esperadas apareceu na FUTEX.");
+  await clickChoice(scope, matched);
+  return matched;
 }
 
 async function clickChoiceAnyFrame(page, labels) {
@@ -214,26 +221,6 @@ async function clickChoiceAnyFrame(page, labels) {
     }
   }
   throw lastError || new Error("Nenhuma opção inicial apareceu na página FUTEX.");
-}
-
-function deviceChoiceLabels(device) {
-  const aliases = {
-    "Smart TV": ["Smart TV", "TV Smart", "Televisão Smart"],
-    "Android TV": ["Android TV", "TV Android"],
-    "Roku TV": ["Roku TV", "Roku"],
-    "TV Box": ["TV Box", "TVBox", "Box TV"],
-    "Celular Android": ["Celular Android", "Android", "Smartphone Android"],
-    "iPhone / iPad": ["iPhone / iPad", "iPhone/iPad", "iPhone", "iPad", "iOS", "Apple", "Apple iOS", "iPhone e iPad", "iPhone / iPad (iOS)"],
-    "Computador": ["Computador", "PC", "Notebook"],
-    "Fire Stick": ["Fire Stick", "Fire TV Stick", "Amazon Fire TV"],
-    "Xbox": ["Xbox"],
-    "XCIPTV": ["XCIPTV"],
-    "IPTV Smarters": ["IPTV Smarters", "Smarters"],
-    "Lista M3U": ["Lista M3U", "M3U"],
-    "SS IPTV": ["SS IPTV"],
-    "Duplecast": ["Duplecast"],
-  };
-  return aliases[device] || [device];
 }
 
 function escapeRegExp(value) {
@@ -325,10 +312,11 @@ async function interpretFutexStep(session) {
   return {
     status: "needs_human",
     message: safePrompt
-      ? "A FUTEX avançou, mas apresentou uma etapa que o IPTV Flow ainda não reconhece: “" + safePrompt + "”." + optionSummary
+      ? "A FUTEX avançou e precisa de uma escolha para continuar: “" + safePrompt + "”." + optionSummary
       : options.length
-        ? "A FUTEX apresentou uma etapa adicional que o IPTV Flow ainda não reconhece." + optionSummary
+        ? "A FUTEX apresentou opções para continuar o atendimento." + optionSummary
         : "A FUTEX respondeu, mas o IPTV Flow não identificou a etapa seguinte nem encontrou credenciais de acesso válidas. O teste não foi marcado como concluído.",
+    ...(options.length ? { chatOptions: options } : {}),
   };
 }
 
@@ -712,6 +700,11 @@ export async function clickFutexChatOption(session, option) {
   return finishManualChatAction(session, previousBotCount);
 }
 
+export async function chooseFutexOptionAndInterpret(session, option) {
+  await clickFutexChatOption(session, option);
+  return interpretFutexStep(session);
+}
+
 export async function startFutexSession(payload, onProgress = () => {}) {
   const browser = await getBrowser();
   const context = await browser.newContext({
@@ -774,7 +767,7 @@ export async function startFutexSession(payload, onProgress = () => {}) {
 
     if (isAppleDevice || isComputerDevice) {
       const beforeDeviceChoice = await readFutexConversation(session);
-      await clickChoiceAny(scope, deviceChoiceLabels(payload.device));
+      await clickChoiceAny(scope, getDeviceChoiceLabels(payload.device));
       await waitForFutexBotReply(session, beforeDeviceChoice.chatBotCount, 25_000);
 
       const afterDeviceChoice = await readFutexConversation(session);
@@ -817,8 +810,9 @@ export async function startFutexSession(payload, onProgress = () => {}) {
           await waitForFutexBotReply(session, beforeBrandMessage.chatBotCount, 25_000);
         }
       }
-    } else {
-      await clickChoiceAny(scope, deviceChoiceLabels(payload.device));
+    } else if (payload.device === "Smart TV") {
+      // Fluxo já validado pelo usuário: manter a sequência de Smart TV sem alterações.
+      await clickChoiceAny(scope, getDeviceChoiceLabels(payload.device));
       reportProgress("Dispositivo selecionado. Aguardando a etapa de marca.");
       await waitForText(scope, /qual.{0,40}marca|marca.{0,40}(?:tv|aparelho|dispositivo)/i, 25_000);
 
@@ -834,6 +828,47 @@ export async function startFutexSession(payload, onProgress = () => {}) {
         const beforeBrandChoice = await readFutexConversation(session);
         await clickChoice(scope, payload.brand);
         await waitForFutexBotReply(session, beforeBrandChoice.chatBotCount, 25_000);
+      }
+    } else {
+      // Android, Roku, TV Box, Fire Stick e Xbox podem seguir etapas diferentes.
+      // Só responde à marca se a FUTEX realmente fizer essa pergunta.
+      const beforeDeviceChoice = await readFutexConversation(session);
+      await clickChoiceAny(scope, getDeviceChoiceLabels(payload.device));
+      await waitForFutexBotReply(session, beforeDeviceChoice.chatBotCount, 25_000);
+
+      const afterDeviceChoice = await readFutexConversation(session);
+      const latestBotMessage = [...afterDeviceChoice.chatMessages]
+        .reverse()
+        .find((item) => item.role === "assistant")?.text || "";
+      const asksForBrand = /qual.{0,50}(?:marca|fabricante)|(?:marca|fabricante).{0,50}(?:aparelho|dispositivo|celular|tv)/i
+        .test(latestBotMessage);
+
+      if (asksForBrand) {
+        const brand = String(payload.brand || "").trim();
+        if (!brand) throw new Error("A FUTEX pediu a marca do aparelho, mas nenhuma marca foi informada.");
+
+        const brandOption = matchFutexOption(afterDeviceChoice.chatOptions, [brand]);
+        if (brandOption) {
+          const beforeBrandChoice = await readFutexConversation(session);
+          reportProgress("Confirmando a marca do aparelho na FUTEX.");
+          await clickChoice(scope, brandOption);
+          await waitForFutexBotReply(session, beforeBrandChoice.chatBotCount, 25_000);
+        } else {
+          const otherOption = matchFutexOption(afterDeviceChoice.chatOptions, ["Outra", "Outra (digitar)", "Outros"]);
+          if (otherOption) {
+            const beforeOtherChoice = await readFutexConversation(session);
+            await clickChoice(scope, otherOption);
+            await waitForFutexBotReply(session, beforeOtherChoice.chatBotCount, 25_000);
+          }
+
+          const beforeBrandMessage = await readFutexConversation(session);
+          if (!beforeBrandMessage.chatInputEnabled && !otherOption) {
+            throw new Error("A FUTEX pediu a marca, mas não apresentou a marca informada nem o campo para digitá-la.");
+          }
+          reportProgress("Informando a marca do aparelho à FUTEX.");
+          await sendChatMessage(scope, brand);
+          await waitForFutexBotReply(session, beforeBrandMessage.chatBotCount, 25_000);
+        }
       }
     }
     reportProgress("Dados enviados. Lendo a próxima resposta da FUTEX.");

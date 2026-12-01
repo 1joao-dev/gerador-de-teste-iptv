@@ -17,6 +17,7 @@ import {
   readFutexConversation,
   sendFutexChatMessage,
   clickFutexChatOption,
+  chooseFutexOptionAndInterpret,
   inspectFutexPage,
 } from "./futex-automation.js";
 import { extractRecommendedApp } from "./futex-parser.js";
@@ -115,11 +116,13 @@ async function loadJobs() {
         };
       }
 
-      const interrupted = ["queued", "running", "awaiting_app"].includes(restored.status);
+      const interrupted = ["queued", "running", "awaiting_app"].includes(restored.status)
+        || (restored.status === "needs_human" && Array.isArray(restored.chatOptions) && restored.chatOptions.length > 0);
       jobs.set(item.id, interrupted
         ? {
             ...restored,
             status: "needs_human",
+            chatOptions: [],
             message: "O worker foi reiniciado e a sessão do navegador não pode ser retomada. Inicie uma nova solicitação.",
             updatedAt: new Date().toISOString(),
           }
@@ -161,7 +164,8 @@ function requireApiToken(req, res, next) {
 
 function activeCount() {
   return [...jobs.values()].filter((job) =>
-    ["queued", "running", "awaiting_app"].includes(job.status),
+    ["queued", "running", "awaiting_app"].includes(job.status)
+      || (job.status === "needs_human" && Array.isArray(job.chatOptions) && job.chatOptions.length > 0),
   ).length;
 }
 
@@ -473,7 +477,9 @@ app.post("/api/test-requests", async (req, res) => {
   const manualChat = req.body?.manualChat === true;
   const { customerName, contact, device, brand } = req.body || {};
   const phoneDigits = String(contact || "").replace(/\D/g, "");
-  const brandRequired = String(device || "").trim().toLowerCase() !== "computador";
+  const normalizedDevice = String(device || "").trim().toLowerCase();
+  const brandOptionalDevices = new Set(["computador", "iphone / ipad", "roku tv", "fire stick", "xbox"]);
+  const brandRequired = !brandOptionalDevices.has(normalizedDevice);
   if (!manualChat && (
     typeof customerName !== "string" || customerName.trim().length < 2 ||
     phoneDigits.length < 10 || phoneDigits.length > 13 ||
@@ -530,7 +536,7 @@ app.post("/api/test-requests", async (req, res) => {
         sessions.set(id, session);
       }
       updateJob(id, result);
-      if (result.status === "completed" || result.status === "needs_human") {
+      if (result.status === "completed" || (result.status === "needs_human" && !result.chatOptions?.length)) {
         closeSessionForJob(id, session);
       }
     } catch (error) {
@@ -593,7 +599,14 @@ app.get("/api/test-requests/:id", async (req, res) => {
 app.post("/api/test-requests/:id/chat", (req, res) => {
   const job = jobs.get(req.params.id);
   if (!job || !canAccessJob(req, job)) return res.status(404).json({ message: "Solicitação não encontrada." });
-  if (!job.manualChat) return res.status(409).json({ message: "Esta solicitação não usa o atendimento manual." });
+  const option = typeof req.body?.option === "string" ? req.body.option.trim() : "";
+  const canContinueAutomatic = !job.manualChat
+    && job.status === "needs_human"
+    && Array.isArray(job.chatOptions)
+    && job.chatOptions.includes(option);
+  if (!job.manualChat && !canContinueAutomatic) {
+    return res.status(409).json({ message: "Esta solicitação não está aguardando uma opção da FUTEX." });
+  }
   const session = sessions.get(req.params.id);
   if (!session) return res.status(409).json({ message: "A sessão da FUTEX não está mais ativa. Inicie um novo atendimento." });
   if (busySessions.has(req.params.id)) {
@@ -601,7 +614,6 @@ app.post("/api/test-requests/:id/chat", (req, res) => {
   }
 
   const message = typeof req.body?.message === "string" ? req.body.message.trim() : "";
-  const option = typeof req.body?.option === "string" ? req.body.option.trim() : "";
   if (Boolean(message) === Boolean(option)) {
     return res.status(400).json({ message: "Digite uma resposta ou selecione uma opção da FUTEX." });
   }
@@ -613,6 +625,7 @@ app.post("/api/test-requests/:id/chat", (req, res) => {
   session.startedAt = Date.now();
   const accepted = updateJob(req.params.id, {
     status: "running",
+    chatOptions: [],
     message: "Enviando sua resposta para o atendimento FUTEX.",
   });
   res.status(202).json(safeJob(accepted));
@@ -621,9 +634,11 @@ app.post("/api/test-requests/:id/chat", (req, res) => {
     try {
       const result = message
         ? await sendFutexChatMessage(session, message)
-        : await clickFutexChatOption(session, option);
-      updateJob(req.params.id, { ...result, manualChat: true });
-      if (result.status === "completed" || result.status === "needs_human") {
+        : job.manualChat
+          ? await clickFutexChatOption(session, option)
+          : await chooseFutexOptionAndInterpret(session, option);
+      updateJob(req.params.id, { ...result, ...(job.manualChat ? { manualChat: true } : {}) });
+      if (result.status === "completed" || (result.status === "needs_human" && !result.chatOptions?.length)) {
         closeSessionForJob(req.params.id, session);
       }
     } catch (error) {
@@ -668,7 +683,7 @@ app.post("/api/test-requests/:id/app-confirmation", (req, res) => {
         ...result,
         appInstalled: req.body.installed,
       });
-      if (result.status === "completed" || result.status === "needs_human") {
+      if (result.status === "completed" || (result.status === "needs_human" && !result.chatOptions?.length)) {
         closeSessionForJob(req.params.id, session);
       }
     } catch (error) {

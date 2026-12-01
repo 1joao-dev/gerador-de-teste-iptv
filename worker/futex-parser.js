@@ -62,24 +62,42 @@ export function extractRecommendedApp(text) {
   return candidates.at(-1)?.candidate;
 }
 
-export function getPreferredFutexOption(device, options = []) {
-  const normalizedDevice = String(device || "")
+export function normalizeFutexOption(value) {
+  return String(value || "")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[\uFE0F]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
+}
 
-  if (normalizedDevice !== "computador" || !Array.isArray(options)) return undefined;
+export function getDeviceChoiceLabels(device) {
+  const aliases = {
+    "Smart TV": ["Smart TV", "TV Smart", "Televisão Smart"],
+    "Android TV": ["Android TV", "TV Android", "Google TV"],
+    "Roku TV": ["Roku TV", "TV Roku", "Roku"],
+    "TV Box": ["TV Box", "TVBox", "Box TV", "Android Box"],
+    "Celular Android": ["Celular Android", "Smartphone Android", "Android", "Celular", "Smartphone"],
+    "iPhone / iPad": ["iPhone / iPad", "iPhone/iPad", "iPhone", "iPad", "iOS", "Apple", "Apple iOS", "iPhone e iPad", "iPhone / iPad (iOS)"],
+    "Computador": ["Computador", "PC", "Notebook", "Windows"],
+    "Fire Stick": ["Fire Stick", "Fire TV Stick", "Amazon Fire TV", "Fire TV"],
+    "Xbox": ["Xbox", "Xbox One", "Xbox Series", "Xbox Series S", "Xbox Series X"],
+  };
+  const key = String(device || "").trim();
+  return aliases[key] || (key ? [key] : []);
+}
 
-  return options.find((option) => {
-    const normalizedOption = String(option || "")
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/\s+/g, " ")
-      .trim()
-      .toLowerCase();
-    return normalizedOption === "lista m3u";
-  });
+export function matchFutexOption(options, labels = []) {
+  if (!Array.isArray(options) || !Array.isArray(labels)) return undefined;
+  const wanted = new Set(labels.map(normalizeFutexOption).filter(Boolean));
+  return options.find((option) => wanted.has(normalizeFutexOption(option)));
+}
+
+export function getPreferredFutexOption(device, options = []) {
+  if (normalizeFutexOption(device) !== "computador" || !Array.isArray(options)) return undefined;
+  return matchFutexOption(options, ["Lista M3U", "M3U", "Playlist M3U"]);
 }
 
 export function extractDuration(text) {

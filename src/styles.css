@@ -284,6 +284,7 @@ td:first-child small { margin-top: 4px; color: #68728a; font-size: 8px; }
 .choice-chip:hover { color: #d8d0ff; border-color: rgba(159,137,255,.55); background: rgba(143,119,255,.06); }
 .choice-chip.selected { color: #d3caff; border-style: solid; border-color: rgba(159,137,255,.72); background: rgba(143,119,255,.14); }
 .choice-chip.selected svg { color: #9c85ff; }
+.choice-chip:disabled { cursor: wait; opacity: .55; }
 .brand-other-field { margin-top: 14px; }
 
 .flow-state-panel { display: flex; min-height: 430px; flex-direction: column; }

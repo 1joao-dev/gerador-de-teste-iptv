@@ -4,7 +4,10 @@ import {
   extractAccessDetails,
   extractDuration,
   extractRecommendedApp,
+  getDeviceChoiceLabels,
   getPreferredFutexOption,
+  matchFutexOption,
+  normalizeFutexOption,
   extractResult,
 } from "./futex-parser.js";
 
@@ -167,4 +170,22 @@ test("prefere Lista M3U para continuar testes FUTEX em computador", () => {
   assert.equal(getPreferredFutexOption("Computador", options), "Lista M3U");
   assert.equal(getPreferredFutexOption("Smart TV", options), undefined);
   assert.equal(getPreferredFutexOption("Computador", ["XCIPTV", "SS IPTV"]), undefined);
+});
+
+
+test("reconhece variações de opções de M3U no fluxo de computador", () => {
+  assert.equal(getPreferredFutexOption("Computador", ["IPTV Smarters", "Playlist M3U"]), "Playlist M3U");
+  assert.equal(getPreferredFutexOption("Computador", ["M3U", "XCIPTV"]), "M3U");
+});
+
+test("mapeia nomes alternativos dos aparelhos para as opções reais da FUTEX", () => {
+  assert.equal(matchFutexOption(["TV Android", "Smart TV"], getDeviceChoiceLabels("Android TV")), "TV Android");
+  assert.equal(matchFutexOption(["Amazon Fire TV", "Xbox"], getDeviceChoiceLabels("Fire Stick")), "Amazon Fire TV");
+  assert.equal(matchFutexOption(["iPhone/iPad", "Android"], getDeviceChoiceLabels("iPhone / iPad")), "iPhone/iPad");
+  assert.equal(matchFutexOption(["Roku", "TV Box"], getDeviceChoiceLabels("Roku TV")), "Roku");
+});
+
+test("normaliza acentos, emojis e pontuação sem alterar o rótulo retornado", () => {
+  assert.equal(normalizeFutexOption("📺 TV Android"), "tv android");
+  assert.equal(matchFutexOption(["📺 TV Android"], ["TV Android"]), "📺 TV Android");
 });

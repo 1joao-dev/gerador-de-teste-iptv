@@ -213,6 +213,7 @@ type TestRequest = {
   recommendedApp?: string;
   appGuideUrl?: string;
   appInstalled?: boolean;
+  chatOptions?: string[];
   message?: string;
 };
 
@@ -226,15 +227,16 @@ const DEVICE_OPTIONS = [
   { value: "Computador", detail: "PC ou notebook", icon: Laptop },
   { value: "Fire Stick", detail: "Amazon Fire TV", icon: RadioTower },
   { value: "Xbox", detail: "Console Xbox", icon: Gamepad2 },
-  { value: "XCIPTV", detail: "Aplicativo XCIPTV", icon: Monitor },
-  { value: "IPTV Smarters", detail: "Smarters Player", icon: Monitor },
-  { value: "Lista M3U", detail: "Player compatível", icon: FileClock },
-  { value: "SS IPTV", detail: "Aplicativo SS IPTV", icon: Monitor },
-  { value: "Duplecast", detail: "Aplicativo Duplecast", icon: Monitor },
 ] as const;
 
 const BRAND_OPTIONS = ["Samsung", "LG", "TCL", "Sony", "Philips", "Panasonic", "Philco", "AOC", "Roku", "Outra"];
-const DEVICES_WITHOUT_BRAND = new Set(["iPhone / iPad", "Computador"]);
+const DEVICE_BRAND_DEFAULTS: Record<string, string> = {
+  "iPhone / iPad": "Apple",
+  "Roku TV": "Roku",
+  "Fire Stick": "Amazon",
+  Xbox: "Microsoft",
+};
+const DEVICES_WITHOUT_BRAND = new Set(["iPhone / iPad", "Computador", "Roku TV", "Fire Stick", "Xbox"]);
 
 function FlowMark({ size = 32 }: { size?: number }) {
   return (
@@ -537,6 +539,7 @@ function App() {
   const [selectedRequest, setSelectedRequest] = useState<TestRequest | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [confirmingApp, setConfirmingApp] = useState(false);
+  const [selectingFutexOption, setSelectingFutexOption] = useState<string | null>(null);
   const [refreshingFlow, setRefreshingFlow] = useState(false);
   const [workerHealth, setWorkerHealth] = useState<"checking" | "online" | "offline">("checking");
   const [workerAutomationEnabled, setWorkerAutomationEnabled] = useState(false);
@@ -1187,12 +1190,11 @@ function App() {
   function updateForm(field: keyof typeof form, value: string) {
     setForm((current) => {
       if (field === "device") {
-        const isAppleDevice = value === "iPhone / iPad";
         const hidesBrand = DEVICES_WITHOUT_BRAND.has(value);
         return {
           ...current,
           device: value,
-          brand: isAppleDevice ? "Apple" : hidesBrand || current.brand === "Apple" ? "" : current.brand,
+          brand: DEVICE_BRAND_DEFAULTS[value] || (hidesBrand || current.brand === "Apple" ? "" : current.brand),
           brandOther: hidesBrand ? "" : current.brandOther,
         };
       }
@@ -1210,9 +1212,8 @@ function App() {
     const contact = form.contact.trim();
     const phoneDigits = contact.replace(/\D/g, "");
     const device = form.device;
-    const isAppleDevice = device === "iPhone / iPad";
     const requiresBrand = !DEVICES_WITHOUT_BRAND.has(device);
-    const brand = isAppleDevice ? "Apple" : device === "Computador" ? "" : form.brand === "Outra" ? form.brandOther.trim() : form.brand;
+    const brand = DEVICE_BRAND_DEFAULTS[device] || (device === "Computador" ? "" : form.brand === "Outra" ? form.brandOther.trim() : form.brand);
 
     if (customerName.length < 2) { setToast("Informe seu nome para continuar."); return; }
     if (phoneDigits.length < 10 || phoneDigits.length > 11) { setToast("Informe um WhatsApp válido com DDD."); return; }
@@ -1248,6 +1249,28 @@ function App() {
       setToast(error instanceof Error ? error.message : "Falha ao iniciar a solicitação.");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function chooseFutexOption(option: string) {
+    if (!API_BASE_URL || !flowRequest || !option) return;
+    setSelectingFutexOption(option);
+    try {
+      const response = await apiRequest("/api/test-requests/" + encodeURIComponent(flowRequest.id) + "/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ option }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || "Não foi possível enviar a opção à FUTEX.");
+      const updated = normalizeTestRequest({ ...flowRequest, ...result });
+      setFlowRequest(updated);
+      setRequests((current) => current.map((item) => item.id === updated.id ? updated : item));
+      setToast("Opção enviada. Aguardando a próxima etapa da FUTEX.");
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Falha ao selecionar a opção.");
+    } finally {
+      setSelectingFutexOption(null);
     }
   }
 
@@ -1891,7 +1914,7 @@ function App() {
                         <label className="field"><span>WhatsApp com DDD</span><input type="tel" inputMode="tel" value={form.contact} onChange={(event) => updateForm("contact", event.target.value)} placeholder="(11) 99999-9999" autoComplete="tel" maxLength={16} required /></label>
                       </div>
                       <div className="form-separator" />
-                      <div className="form-section-heading"><span className="step-number">02</span><div><h3>Onde você vai assistir?</h3><p>Escolha o aparelho ou aplicativo que pretende utilizar.</p></div></div>
+                      <div className="form-section-heading"><span className="step-number">02</span><div><h3>Onde você vai assistir?</h3><p>Escolha o aparelho. A FUTEX indicará o aplicativo compatível durante o atendimento.</p></div></div>
                       <div className="device-grid flow-device-grid">
                         {DEVICE_OPTIONS.map((option) => {
                           const Icon = option.icon;
@@ -1903,6 +1926,7 @@ function App() {
                           </button>;
                         })}
                       </div>
+                      <p className="form-availability-note">XCIPTV, IPTV Smarters, Lista M3U, SS IPTV e Duplecast são players e serão tratados como opções de aplicativo, não como aparelhos.</p>
                       {!DEVICES_WITHOUT_BRAND.has(form.device) && <>
                         <div className="form-separator" />
                         <div className="form-section-heading"><span className="step-number">03</span><div><h3>Marca do aparelho</h3><p>Selecione a marca para receber a indicação correta.</p></div></div>
@@ -1942,6 +1966,7 @@ function App() {
                       <>
                         <div className="flow-state-heading"><span className="step-number">04</span><div><h3>Solicitação em andamento</h3><p>Os dados foram enviados ao serviço de automação.</p></div><StatusPill status={flowRequest.status} /></div>
                         <div className="waiting-state"><span className="waiting-state-icon"><LoaderCircle size={25} className="spin" /></span><strong>{flowRequest.status === "needs_human" ? "Ação manual necessária" : flowRequest.status === "failed" ? "Não foi possível concluir" : "Aguardando resposta da FUTEX"}</strong><p>{flowRequest.message || "Quando a FUTEX indicar o aplicativo ou retornar os dados do teste, eles aparecerão aqui."}</p>{flowRequest.device === "Computador" && flowRequest.status === "needs_human" && <p className="detail-message">Sem um endereço de portal ou credenciais válidas, ainda não há como entrar no IPTV pelo PC.</p>}</div>
+                        {flowRequest.chatOptions && flowRequest.chatOptions.length > 0 && <div className="flow-question"><strong>Escolha uma opção para continuar</strong><p>Estas são as opções que a própria FUTEX apresentou para este aparelho.</p><div className="choice-chips">{flowRequest.chatOptions.map((option) => <button type="button" className="choice-chip" key={option} disabled={Boolean(selectingFutexOption) || flowRequest.status === "running"} onClick={() => void chooseFutexOption(option)}>{selectingFutexOption === option ? <LoaderCircle size={13} className="spin" /> : null}{option}</button>)}</div></div>}
                         <div className="flow-wait-actions"><button className="secondary-button" type="button" onClick={() => void refreshFlowRequest()} disabled={refreshingFlow}>{refreshingFlow ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />} Atualizar status</button><button className="back-button" type="button" onClick={() => { setFlowStage("form"); setFlowRequest(null); }}>Voltar ao formulário</button></div>
                       </>
                     )}

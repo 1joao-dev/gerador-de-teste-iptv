@@ -113,6 +113,13 @@ function isHttpUrl(value) {
 }
 
 export function extractAccessDetails(text) {
+  const singleLineAccessUrl = String(text || "").trim().match(
+    /^(?:seus\\s+)?dados\\s+de\\s+acesso\\s*[:\\-]\\s*(https?:\\/\\/\\S+)$/i,
+  );
+  if (singleLineAccessUrl && isHttpUrl(singleLineAccessUrl[1])) {
+    return [{ label: "URL de acesso", value: singleLineAccessUrl[1] }];
+  }
+
   const lower = text.toLowerCase();
   const markers = [
     "seus dados de acesso",

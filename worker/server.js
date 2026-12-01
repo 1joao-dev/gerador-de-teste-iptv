@@ -522,7 +522,9 @@ app.post("/api/test-requests", async (req, res) => {
     try {
       const { session, result } = manualChat
         ? await startFutexManualSession()
-        : await startFutexSession(job);
+        : await startFutexSession(job, (message) => {
+            updateJob(id, { status: "running", message });
+          });
       if (session) {
         session.startedAt = Date.now();
         sessions.set(id, session);

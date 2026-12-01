@@ -134,20 +134,39 @@ async function waitForInitialChat(session, timeout = 20_000) {
 async function waitForChoiceEnabled(scope, label, timeout = 30_000) {
   const matcher = new RegExp(escapeRegExp(label), "i");
   const button = scope.getByRole("button", { name: matcher }).last();
+  // Algumas versões do chatbot FUTEX exibem opções como chips/CTAs dentro do
+  // Shadow DOM, sem role="button". Mantemos o fallback por texto exato.
+  const exactText = scope.getByText(matcher, { exact: true }).last();
+  const candidates = [button, exactText];
   const deadline = Date.now() + timeout;
   let wasVisible = false;
+  let lastState;
 
   while (Date.now() < deadline) {
-    wasVisible = await button.isVisible().catch(() => false);
-    if (wasVisible && await button.isEnabled().catch(() => false)) return button;
+    for (const candidate of candidates) {
+      const visible = await candidate.isVisible().catch(() => false);
+      if (!visible) continue;
+      wasVisible = true;
+
+      const state = await candidate.evaluate((element) => {
+        const clickable = element.closest("button, [role='button'], [role='option'], .chip, .cta, [tabindex]") || element;
+        const disabledAncestor = element.closest("[disabled], [aria-disabled='true'], .disabled, .is-disabled");
+        const style = window.getComputedStyle(clickable);
+        return {
+          disabled: Boolean(clickable.disabled) || Boolean(disabledAncestor),
+          ariaDisabled: clickable.getAttribute("aria-disabled") || disabledAncestor?.getAttribute("aria-disabled") || null,
+          className: clickable.getAttribute("class"),
+          pointerEvents: style.pointerEvents,
+          tagName: clickable.tagName.toLowerCase(),
+        };
+      }).catch(() => ({ disabled: true, pointerEvents: "none" }));
+
+      lastState = state;
+      if (!state.disabled && state.pointerEvents !== "none") return candidate;
+    }
+
     await scope.waitForTimeout(250).catch(() => undefined);
   }
-
-  const state = await button.evaluate((element) => ({
-    disabled: Boolean(element.disabled),
-    ariaDisabled: element.getAttribute("aria-disabled"),
-    className: element.getAttribute("class"),
-  })).catch(() => undefined);
 
   if (!wasVisible) {
     throw new Error("A opção \"" + label + "\" não ficou visível no atendimento da FUTEX.");
@@ -155,7 +174,7 @@ async function waitForChoiceEnabled(scope, label, timeout = 30_000) {
 
   throw new Error(
     "A opção \"" + label + "\" apareceu, mas continuou desabilitada pela FUTEX após " +
-    Math.round(timeout / 1000) + " segundos. Estado: " + JSON.stringify(state || {}),
+    Math.round(timeout / 1000) + " segundos. Estado: " + JSON.stringify(lastState || {}),
   );
 }
 
@@ -481,8 +500,16 @@ export async function startFutexManualSession() {
   const page = await context.newPage();
   page.setDefaultTimeout(12_000);
   const session = { context, page, closed: false };
+  const reportProgress = (message) => {
+    try {
+      if (typeof onProgress === "function") onProgress(message);
+    } catch {
+      // Atualizar o painel nunca deve interromper a automação.
+    }
+  };
 
   try {
+    reportProgress("Conectando ao atendimento da FUTEX.");
     await page.goto(FUTEX_URL, { waitUntil: "domcontentloaded", timeout: 35_000 });
     const scope = await findChatScope(page);
     const input = scope.locator('textarea[aria-label="Mensagem"], textarea').last();
@@ -662,7 +689,7 @@ export async function clickFutexChatOption(session, option) {
   return finishManualChatAction(session, previousBotCount);
 }
 
-export async function startFutexSession(payload) {
+export async function startFutexSession(payload, onProgress = () => {}) {
   const browser = await getBrowser();
   const context = await browser.newContext({
     locale: "pt-BR",
@@ -680,6 +707,7 @@ export async function startFutexSession(payload) {
     // O site pode abrir o atendimento automaticamente ou exigir o botão de teste.
     let scope = await findChatScope(page);
     await waitForInitialChat({ page, scope, closed: false }, 20_000);
+    reportProgress("Atendimento FUTEX aberto. Enviando os dados informados.");
     let text = await visibleText(scope);
     if (!/como posso te chamar|digite\s+(?:seu\s+)?nome/i.test(text)) {
       const startOptions = ["Fazer teste grátis", "Iniciar teste grátis", "Teste grátis", "Gerar teste", "Iniciar atendimento", "Atendimento"];
@@ -696,9 +724,11 @@ export async function startFutexSession(payload) {
     scope = await findChatScope(page);
     await waitForText(scope, /como posso.{0,30}chamar|qual(?: é)? o? seu nome|qual é o seu nome|digite\s+(?:seu\s+)?nome/i, 30_000);
     await sendChatMessage(scope, payload.customerName);
+    reportProgress("Nome enviado. Aguardando a solicitação do WhatsApp.");
 
     await waitForText(scope, /qual.{0,50}(?:whatsapp|celular|telefone)|(?:whatsapp|celular|telefone).{0,50}(?:ddd|n[uú]mero)/i, 25_000);
     await sendChatMessage(scope, payload.contact.replace(/\D/g, ""));
+    reportProgress("WhatsApp enviado. Aguardando a seleção do dispositivo.");
 
     await waitForText(scope, /onde.{0,60}assistir|qual.{0,40}dispositivo|em qual.{0,40}assistir|selecione.{0,40}dispositivo/i, 25_000);
 
@@ -706,6 +736,7 @@ export async function startFutexSession(payload) {
     // Após selecionar o dispositivo, só responde à FUTEX se ela realmente solicitar
     // uma informação adicional; para Computador, a resposta padrão é "Não se aplica".
     session.scope = scope;
+    reportProgress("Selecionando o dispositivo informado na FUTEX.");
     const isAppleDevice = /iphone|ipad/i.test(payload.device) || /apple/i.test(payload.brand);
     const isComputerDevice = /^computador$/i.test(String(payload.device || "").trim());
 
@@ -715,6 +746,7 @@ export async function startFutexSession(payload) {
       await waitForFutexBotReply(session, beforeDeviceChoice.chatBotCount, 25_000);
 
       const afterDeviceChoice = await readFutexConversation(session);
+      reportProgress("Dispositivo selecionado. Conferindo a próxima etapa da FUTEX.");
       const latestBotMessage = [...afterDeviceChoice.chatMessages]
         .reverse()
         .find((item) => item.role === "assistant")?.text || "";
@@ -729,6 +761,7 @@ export async function startFutexSession(payload) {
           const beforePlayerChoice = await readFutexConversation(session);
           await clickChoice(scope, playerOption);
           await waitForFutexBotReply(session, beforePlayerChoice.chatBotCount, 25_000);
+          reportProgress("Player selecionado. Aguardando a orientação da FUTEX.");
         }
       } else if (asksForBrand && isAppleDevice) {
         const normalize = (value) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
@@ -754,20 +787,24 @@ export async function startFutexSession(payload) {
       }
     } else {
       await clickChoiceAny(scope, deviceChoiceLabels(payload.device));
+      reportProgress("Dispositivo selecionado. Aguardando a etapa de marca.");
       await waitForText(scope, /qual.{0,40}marca|marca.{0,40}(?:tv|aparelho|dispositivo)/i, 25_000);
 
       const knownBrands = ["Samsung", "LG", "TCL", "Sony", "Philips", "Panasonic", "Philco", "AOC", "Roku", "Apple"];
       if (!knownBrands.includes(payload.brand)) {
+        reportProgress("Informando a marca do aparelho à FUTEX.");
         await clickChoiceAny(scope, ["Outra (digitar)", "Outra", "Outros"]);
         const beforeBrandMessage = await readFutexConversation(session);
         await sendChatMessage(scope, payload.brand);
         await waitForFutexBotReply(session, beforeBrandMessage.chatBotCount, 25_000);
       } else {
+        reportProgress("Confirmando a marca do aparelho na FUTEX.");
         const beforeBrandChoice = await readFutexConversation(session);
         await clickChoice(scope, payload.brand);
         await waitForFutexBotReply(session, beforeBrandChoice.chatBotCount, 25_000);
       }
     }
+    reportProgress("Dados enviados. Lendo a próxima resposta da FUTEX.");
     let result = await interpretFutexStep(session);
 
     // Modo automático: avança no chatbot sem abrir a FUTEX no aparelho do usuário.

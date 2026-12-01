@@ -1,0 +1,37 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { isFutexChatReady } from "./futex-automation.js";
+
+test("não considera a saudação nem o indicador de áudio como atendimento pronto", () => {
+  assert.equal(isFutexChatReady({
+    chatMessages: [
+      { role: "assistant", text: "Olá! Boa noite 👋" },
+      { role: "assistant", text: "🎙️ Gravando áudio..." },
+    ],
+    chatTranscript: "Olá! Boa noite 👋\n🎙️ Gravando áudio...",
+    chatOptions: [],
+    chatInputPlaceholder: "Escolha uma opção",
+    chatInputEnabled: false,
+    chatCanSend: false,
+  }), false);
+});
+
+test("considera pronto quando a FUTEX libera a pergunta do nome", () => {
+  assert.equal(isFutexChatReady({
+    chatMessages: [{ role: "assistant", text: "Para começar, como posso te chamar?" }],
+    chatTranscript: "Para começar, como posso te chamar?",
+    chatOptions: [],
+    chatInputPlaceholder: "Digite seu nome…",
+    chatInputEnabled: true,
+    chatCanSend: true,
+  }), true);
+});
+
+test("considera pronto quando há opções clicáveis", () => {
+  assert.equal(isFutexChatReady({
+    chatTranscript: "Escolha uma opção",
+    chatOptions: ["Fazer teste grátis"],
+    chatInputEnabled: false,
+    chatCanSend: false,
+  }), true);
+});

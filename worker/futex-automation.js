@@ -35,13 +35,12 @@ async function visibleText(scope) {
     const visit = (root) => {
       for (const host of Array.from(root.querySelectorAll("*"))) {
         if (!host.shadowRoot) continue;
-        const messageContainerText = host.shadowRoot.querySelector(".messages")?.innerText || "";
-        if (messageContainerText.trim()) parts.push(messageContainerText.trim());
         const messages = host.shadowRoot.querySelectorAll(
           ".messages .msg, .messages .system, .messages .options .chip, .messages .cta",
         );
         for (const message of messages) {
-          const text = (message.innerText || message.textContent || "").trim();
+          if (message.getAttribute("aria-hidden") === "true" || message.querySelector(".voice, .gravando")) continue;
+          const text = (message.querySelector(".body")?.innerText || message.innerText || message.textContent || "").trim();
           if (text) parts.push(text);
         }
         const controls = host.shadowRoot.querySelectorAll("input, textarea, [contenteditable='true']");
@@ -78,13 +77,12 @@ async function waitForText(scope, expression, timeout = 25_000) {
       const visit = (root) => {
         for (const host of Array.from(root.querySelectorAll("*"))) {
           if (!host.shadowRoot) continue;
-          const messageContainerText = host.shadowRoot.querySelector(".messages")?.innerText || "";
-          if (messageContainerText.trim()) parts.push(messageContainerText.trim());
           const messages = host.shadowRoot.querySelectorAll(
             ".messages .msg, .messages .system, .messages .options .chip, .messages .cta",
           );
           for (const message of messages) {
-            const text = (message.innerText || message.textContent || "").trim();
+            if (message.getAttribute("aria-hidden") === "true" || message.querySelector(".voice, .gravando")) continue;
+            const text = (message.querySelector(".body")?.innerText || message.innerText || message.textContent || "").trim();
             if (text) parts.push(text);
           }
           const controls = host.shadowRoot.querySelectorAll("input, textarea, [contenteditable='true']");
@@ -107,28 +105,38 @@ async function waitForText(scope, expression, timeout = 25_000) {
   return visibleText(scope);
 }
 
-async function waitForInitialChat(session, timeout = 20_000) {
+export function isFutexChatReady(chat) {
+  const transcript = [
+    chat?.chatTranscript,
+    ...(Array.isArray(chat?.chatMessages) ? chat.chatMessages.map((item) => item.text) : []),
+    chat?.chatInputPlaceholder,
+  ].filter(Boolean).join("\n");
+  const hasNamePrompt = /como posso.{0,30}chamar|qual(?: é)? o? seu nome|qual é o seu nome|digite\s+(?:seu\s+)?nome/i.test(transcript);
+  const hasOptions = Array.isArray(chat?.chatOptions) && chat.chatOptions.length > 0;
+  const inputEnabled = chat?.chatInputEnabled === true || chat?.chatCanSend === true;
+  return hasNamePrompt || hasOptions || inputEnabled;
+}
+
+async function waitForInitialChat(session, timeout = 35_000) {
   const startedAt = Date.now();
   let latest = {
     chatMessages: [],
     chatOptions: [],
     chatInputPlaceholder: "",
+    chatInputEnabled: false,
     chatCanSend: false,
     chatBotCount: 0,
   };
 
   while (Date.now() - startedAt < timeout) {
     latest = await readFutexConversation(session).catch(() => latest);
-    const transcript = latest.chatTranscript || latest.chatMessages.map((item) => item.text).join("\n");
-    const hasWelcomeMessage = /como posso te chamar|teste gr[aá]tis|boa (?:tarde|noite|dia)/i.test(transcript);
-    const hasNamePrompt = /digite\s+(?:seu\s+)?nome/i.test(latest.chatInputPlaceholder || "");
-    const hasOptions = Array.isArray(latest.chatOptions) && latest.chatOptions.length > 0;
-
-    if (hasWelcomeMessage || hasNamePrompt || hasOptions) return latest;
-    await session.page.waitForTimeout(500).catch(() => undefined);
+    if (isFutexChatReady(latest)) return latest;
+    await session.page.waitForTimeout(400).catch(() => undefined);
   }
 
-  return latest;
+  throw new Error(
+    "A FUTEX abriu o atendimento, mas não liberou o campo de resposta nem apresentou opções. Tente novamente em alguns instantes.",
+  );
 }
 
 async function waitForChoiceEnabled(scope, label, timeout = 30_000) {
@@ -235,8 +243,29 @@ function escapeRegExp(value) {
 async function sendChatMessage(scope, message) {
   const input = scope.locator(CHAT_INPUT).filter({ visible: true }).last();
   await input.waitFor({ state: "visible", timeout: 15_000 });
+  if (!await input.isEnabled().catch(() => false)) {
+    await scope.waitForFunction(() => {
+      const findChatRoot = (root) => {
+        if (root.querySelector?.(".messages")) return root;
+        for (const host of Array.from(root.querySelectorAll("*"))) {
+          if (!host.shadowRoot) continue;
+          const found = findChatRoot(host.shadowRoot);
+          if (found) return found;
+        }
+        return undefined;
+      };
+      const root = findChatRoot(document);
+      const field = root?.querySelector('textarea[aria-label="Mensagem"], textarea');
+      return Boolean(field && !field.disabled);
+    }, null, { timeout: 15_000 });
+  }
   await input.fill(message);
-  await input.press("Enter");
+  const sendButton = scope.locator('button[aria-label="Enviar mensagem"]').last();
+  if (await sendButton.isVisible().catch(() => false) && await sendButton.isEnabled().catch(() => false)) {
+    await sendButton.click();
+  } else {
+    await input.press("Enter");
+  }
 }
 
 
@@ -362,18 +391,16 @@ export async function inspectFutexPage() {
     await waitForInitialChat(diagnosticSession, 20_000);
     await page.waitForTimeout(1_000);
 
-    const initialText = await visibleText(page);
     const diagnosticChat = await readFutexConversation(diagnosticSession);
-    if (!/como posso.{0,30}chamar|qual(?: é)? o? seu nome|digite\s+(?:seu\s+)?nome/i.test(initialText)) {
-      const startOptions = ["Fazer teste grátis", "Iniciar teste grátis", "Teste grátis", "Gerar teste", "Iniciar atendimento", "Atendimento"];
-      for (const option of startOptions) {
-        try {
-          await clickChoiceAnyFrame(page, [option]);
-          await page.waitForTimeout(1_500);
-          break;
-        } catch {
-          // O diagnóstico não preenche campos nem confirma a geração do teste.
-        }
+    const namePrompt = /como posso.{0,30}chamar|qual(?: é)? o? seu nome|digite\s+(?:seu\s+)?nome/i;
+    if (!namePrompt.test(diagnosticChat.chatTranscript || "")) {
+      const startOption = diagnosticChat.chatOptions.find((option) =>
+        /^(?:fazer|iniciar|gerar)\s+(?:o\s+)?teste(?:\s+gr[aá]tis)?$|^teste\s+gr[aá]tis$|^iniciar atendimento$|^atendimento$/i.test(option),
+      );
+      if (startOption) {
+        const before = await readFutexConversation(diagnosticSession);
+        await clickChoice(page, startOption);
+        await waitForFutexBotReply(diagnosticSession, before.chatBotCount, 25_000);
       }
     }
 
@@ -543,10 +570,11 @@ export async function readFutexConversation(session) {
     };
     const root = findChatRoot(document) || document;
     const input = root.querySelector('textarea[aria-label="Mensagem"], textarea');
-    const messageNodes = Array.from(root.querySelectorAll(".messages .msg, .messages .system"));
+    const messageNodes = Array.from(root.querySelectorAll(".messages .msg, .messages .system"))
+      .filter((item) => item.getAttribute("aria-hidden") !== "true" && !item.querySelector(".voice, .gravando"));
     const messages = messageNodes.map((item, index) => {
       const className = String(item.getAttribute("class") || "");
-      const rawText = (item.innerText || item.textContent || "").trim();
+      const rawText = (item.querySelector(".body")?.innerText || item.innerText || item.textContent || "").trim();
       const text = rawText.replace(/\n\d{1,2}:\d{2}\s*$/, "").trim();
       return {
         id: "futex-" + index + "-" + text.slice(0, 24),
@@ -567,15 +595,15 @@ export async function readFutexConversation(session) {
       .filter((value, index, values) => values.indexOf(value) === index)
       .slice(-8);
     const sendButton = root.querySelector('button[aria-label="Enviar mensagem"]');
-    const transcript = root.querySelector(".messages")?.innerText
-      || messages.map((item) => item.text).join("\n");
+    const transcript = messages.map((item) => item.text).filter(Boolean).join("\n");
     return {
       chatMessages: messages,
       chatTranscript: transcript,
       chatOptions: options,
       chatInputPlaceholder: input?.getAttribute("placeholder") || "Digite sua resposta...",
-      chatCanSend: Boolean(input && sendButton && !sendButton.disabled),
-      chatBotCount: root.querySelectorAll(".messages .msg.bot").length,
+      chatInputEnabled: Boolean(input && !input.disabled),
+      chatCanSend: Boolean(input && !input.disabled && sendButton && !sendButton.disabled),
+      chatBotCount: messages.filter((item) => item.role === "assistant").length,
     };
   }).then((chat) => {
     const transcript = chat.chatTranscript || chat.chatMessages.map((item) => item.text).join("\n");
@@ -604,7 +632,10 @@ async function waitForFutexBotReply(session, previousBotCount, timeout = 45_000)
       reject(new Error("A conversa da FUTEX não está disponível."));
       return;
     }
-    const countBotMessages = () => root.querySelectorAll(".messages .msg.bot").length;
+    const countBotMessages = () => Array.from(
+      root.querySelectorAll(".messages .msg.bot:not([aria-hidden='true'])"),
+    ).filter((message) => !message.querySelector(".voice, .gravando")
+      && Boolean((message.querySelector(".body")?.innerText || "").trim())).length;
     if (countBotMessages() > previousBotCount) {
       resolve(true);
       return;
@@ -704,20 +735,21 @@ export async function startFutexSession(payload, onProgress = () => {}) {
     await page.goto(FUTEX_URL, { waitUntil: "domcontentloaded", timeout: 35_000 });
     await page.waitForTimeout(2_000);
 
-    // O site pode abrir o atendimento automaticamente ou exigir o botão de teste.
+    // A FUTEX pode enviar uma saudação/áudio antes de liberar o campo de resposta.
+    // Aguarda o prompt real ou uma opção clicável, sem tentar opções inexistentes.
     let scope = await findChatScope(page);
-    await waitForInitialChat({ page, scope, closed: false }, 20_000);
-    reportProgress("Atendimento FUTEX aberto. Enviando os dados informados.");
-    let text = await visibleText(scope);
-    if (!/como posso te chamar|digite\s+(?:seu\s+)?nome/i.test(text)) {
-      const startOptions = ["Fazer teste grátis", "Iniciar teste grátis", "Teste grátis", "Gerar teste", "Iniciar atendimento", "Atendimento"];
-      for (const option of startOptions) {
-        try {
-          await clickChoiceAnyFrame(page, [option]);
-          break;
-        } catch {
-          // Tenta a próxima opção visível; não contorna desafios ou bloqueios do site.
-        }
+    const initialSession = { page, scope, closed: false };
+    const initialChat = await waitForInitialChat(initialSession, 35_000);
+    reportProgress("Atendimento FUTEX liberado. Enviando os dados informados.");
+    const namePrompt = /como posso.{0,30}chamar|qual(?: é)? o? seu nome|qual é o seu nome|digite\s+(?:seu\s+)?nome/i;
+    if (!namePrompt.test(initialChat.chatTranscript || "")) {
+      const startOption = initialChat.chatOptions.find((option) =>
+        /^(?:fazer|iniciar|gerar)\s+(?:o\s+)?teste(?:\s+gr[aá]tis)?$|^teste\s+gr[aá]tis$|^iniciar atendimento$|^atendimento$/i.test(option),
+      );
+      if (startOption) {
+        const before = await readFutexConversation(initialSession);
+        await clickChoice(scope, startOption);
+        await waitForFutexBotReply(initialSession, before.chatBotCount, 25_000);
       }
     }
 

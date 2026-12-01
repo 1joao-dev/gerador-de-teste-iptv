@@ -34,7 +34,7 @@ jobs:
         working-directory: worker
         run: npx playwright install --with-deps chromium
 
-      - name: Inspect the live FUTEX chat without sending customer data
+      - name: Capture FUTEX chat as it becomes ready without sending customer data
         working-directory: worker
         env:
           FUTEX_URL: https://futex.com.br/teste/
@@ -52,66 +52,59 @@ jobs:
           let opened;
           try {
             opened = await startFutexManualSession();
-            const chat = await readFutexConversation(opened.session);
-            const dom = await opened.session.scope.locator("body").evaluate(() => {
-              const findChatRoot = (root) => {
-                if (root.querySelector?.(".messages")) return root;
-                for (const host of Array.from(root.querySelectorAll("*"))) {
-                  if (!host.shadowRoot) continue;
-                  const found = findChatRoot(host.shadowRoot);
-                  if (found) return found;
-                }
-                return undefined;
-              };
-              const root = findChatRoot(document) || document;
-              const messages = root.querySelector(".messages");
-              const input = root.querySelector('textarea[aria-label="Mensagem"], textarea');
-              const elements = Array.from(root.querySelectorAll(
-                "button, [role='button'], [role='option'], a, .chip, .cta, input, textarea, select"
-              )).slice(0, 80).map((element) => ({
-                tag: element.tagName.toLowerCase(),
-                role: element.getAttribute("role"),
-                className: element.getAttribute("class"),
-                text: (element.innerText || element.textContent || "").trim().slice(0, 300),
-                placeholder: element.getAttribute("placeholder"),
-                ariaLabel: element.getAttribute("aria-label"),
-                type: element.getAttribute("type"),
-                disabled: Boolean(element.disabled),
-                outerHTML: element.outerHTML.slice(0, 800),
-              }));
-              return {
-                rootTag: root.host?.tagName?.toLowerCase() || root.documentElement?.tagName?.toLowerCase(),
-                rootClass: root.host?.getAttribute("class") || null,
-                messagesText: (messages?.innerText || "").trim().slice(0, 8000),
-                messagesHTML: (messages?.innerHTML || "").slice(0, 16000),
-                input: input ? {
-                  tag: input.tagName.toLowerCase(),
-                  placeholder: input.getAttribute("placeholder"),
-                  ariaLabel: input.getAttribute("aria-label"),
-                  type: input.getAttribute("type"),
-                  disabled: Boolean(input.disabled),
-                  outerHTML: input.outerHTML.slice(0, 1200),
-                } : null,
-                elements,
-              };
-            });
-            const report = {
-              status: opened.result.status,
-              message: opened.result.message,
-              chat,
-              dom,
-              checkedAt: new Date().toISOString(),
+            const snapshots = [];
+            const capture = async (label) => {
+              const chat = await readFutexConversation(opened.session);
+              const dom = await opened.session.scope.locator("body").evaluate(() => {
+                const findChatRoot = (root) => {
+                  if (root.querySelector?.(".messages")) return root;
+                  for (const host of Array.from(root.querySelectorAll("*"))) {
+                    if (!host.shadowRoot) continue;
+                    const found = findChatRoot(host.shadowRoot);
+                    if (found) return found;
+                  }
+                  return undefined;
+                };
+                const root = findChatRoot(document) || document;
+                const messages = root.querySelector(".messages");
+                const input = root.querySelector('textarea[aria-label="Mensagem"], textarea');
+                const elements = Array.from(root.querySelectorAll(
+                  "button, [role='button'], [role='option'], a, .chip, .cta, input, textarea, select"
+                )).slice(0, 80).map((element) => ({
+                  tag: element.tagName.toLowerCase(),
+                  role: element.getAttribute("role"),
+                  className: element.getAttribute("class"),
+                  text: (element.innerText || element.textContent || "").trim().slice(0, 250),
+                  placeholder: element.getAttribute("placeholder"),
+                  ariaLabel: element.getAttribute("aria-label"),
+                  disabled: Boolean(element.disabled),
+                  outerHTML: element.outerHTML.slice(0, 600),
+                }));
+                return {
+                  messagesText: (messages?.innerText || "").trim().slice(0, 8000),
+                  messagesHTML: (messages?.innerHTML || "").slice(0, 16000),
+                  input: input ? {
+                    placeholder: input.getAttribute("placeholder"),
+                    disabled: Boolean(input.disabled),
+                    outerHTML: input.outerHTML.slice(0, 1000),
+                  } : null,
+                  elements,
+                };
+              });
+              snapshots.push({ label, chat, dom });
             };
+            await capture("initial");
+            for (const seconds of [3, 7, 12, 20]) {
+              await opened.session.page.waitForTimeout(seconds * 1000);
+              await capture("+" + seconds + "s");
+            }
+            const report = { status: "completed", snapshots, checkedAt: new Date().toISOString() };
             await fs.writeFile("./futex-diagnostic-report.json", JSON.stringify(report, null, 2), "utf8");
-            console.log("FUTEX_CHAT_DETAIL=" + JSON.stringify(report));
+            console.log("FUTEX_CHAT_TIMELINE=" + JSON.stringify(report));
           } catch (error) {
-            const report = {
-              status: "failed",
-              message: error instanceof Error ? error.message : String(error),
-              checkedAt: new Date().toISOString(),
-            };
+            const report = { status: "failed", message: error instanceof Error ? error.message : String(error), checkedAt: new Date().toISOString() };
             await fs.writeFile("./futex-diagnostic-report.json", JSON.stringify(report, null, 2), "utf8");
-            console.error("FUTEX_CHAT_DETAIL=" + JSON.stringify(report));
+            console.error("FUTEX_CHAT_TIMELINE=" + JSON.stringify(report));
             process.exitCode = 1;
           } finally {
             if (opened?.session) await closeFutexSession(opened.session);

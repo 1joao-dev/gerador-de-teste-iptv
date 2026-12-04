@@ -3581,3 +3581,87 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   .page-section, .nav-item.active { animation: none !important; }
   .nav-item { transition: none !important; }
 }
+
+
+/* IPTV Flow — signature portal transition */
+/* A new tab opens like the IPTV Flow play-mark: portal reveal + signal sweep. */
+.page-section {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  animation: flow-portal-open .62s cubic-bezier(.18,.78,.22,1) both !important;
+  will-change: clip-path, opacity, transform, filter;
+}
+.page-section::after {
+  position: absolute;
+  z-index: 20;
+  top: 0;
+  bottom: 0;
+  left: -65%;
+  width: 48%;
+  pointer-events: none;
+  content: "";
+  opacity: 0;
+  background: linear-gradient(105deg,
+    transparent 0%,
+    rgba(146, 103, 255, 0) 18%,
+    rgba(157, 119, 255, .13) 48%,
+    rgba(89, 219, 239, .12) 58%,
+    transparent 100%);
+  transform: skewX(-18deg);
+  animation: flow-signal-sweep .78s .08s ease-out both;
+}
+@keyframes flow-portal-open {
+  0% {
+    opacity: .35;
+    clip-path: circle(0% at 50% 44%);
+    transform: scale(.965);
+    filter: blur(7px);
+  }
+  58% {
+    opacity: 1;
+    filter: blur(0);
+  }
+  100% {
+    opacity: 1;
+    clip-path: circle(150% at 50% 44%);
+    transform: scale(1);
+    filter: blur(0);
+  }
+}
+@keyframes flow-signal-sweep {
+  0% { left: -65%; opacity: 0; }
+  18% { opacity: 1; }
+  100% { left: 125%; opacity: 0; }
+}
+@media (max-width: 680px) {
+  .page-section {
+    animation-name: flow-portal-open-mobile !important;
+    animation-duration: .54s !important;
+  }
+  @keyframes flow-portal-open-mobile {
+    0% {
+      opacity: .25;
+      clip-path: circle(0% at 50% 38%);
+      transform: scale(.975);
+      filter: blur(5px);
+    }
+    62% { opacity: 1; filter: blur(0); }
+    100% {
+      opacity: 1;
+      clip-path: circle(155% at 50% 38%);
+      transform: scale(1);
+      filter: blur(0);
+    }
+  }
+  .page-section::after { width: 62%; animation-duration: .68s; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .page-section {
+    animation: none !important;
+    clip-path: none !important;
+    filter: none !important;
+    transform: none !important;
+  }
+  .page-section::after { display: none !important; }
+}

@@ -3527,3 +3527,57 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 @media (prefers-reduced-motion: reduce) {
   .hero-core, .hero-orbit { animation: none !important; }
 }
+
+
+/* IPTV Flow — smooth page-to-page transitions */
+/* Each tab mounts its own .page-section, so this runs on every page change. */
+.page-section {
+  transform-origin: 50% 18%;
+  animation: iptv-tab-enter .42s cubic-bezier(.2,.78,.2,1) both;
+  will-change: opacity, transform, filter;
+}
+@keyframes iptv-tab-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(16px, 8px, 0) scale(.988);
+    filter: blur(5px);
+  }
+  65% {
+    opacity: 1;
+    filter: blur(0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0);
+  }
+}
+.nav-item {
+  transition:
+    color .22s ease,
+    background .22s ease,
+    border-color .22s ease,
+    box-shadow .25s ease,
+    transform .22s cubic-bezier(.2,.75,.25,1);
+}
+.nav-item.active {
+  animation: iptv-tab-active .3s ease both;
+}
+@keyframes iptv-tab-active {
+  from { transform: scale(.965); }
+  to { transform: scale(1); }
+}
+@media (max-width: 680px) {
+  .page-section {
+    animation-name: iptv-tab-enter-mobile;
+    animation-duration: .36s;
+  }
+  @keyframes iptv-tab-enter-mobile {
+    from { opacity: 0; transform: translate3d(0, 13px, 0) scale(.992); filter: blur(3px); }
+    to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); filter: blur(0); }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .page-section, .nav-item.active { animation: none !important; }
+  .nav-item { transition: none !important; }
+}

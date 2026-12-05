@@ -1,0 +1,11 @@
+{
+  "name": "IPTV Flow",
+  "short_name": "IPTV Flow",
+  "description": "Gerencie seus testes IPTV.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#080611",
+  "theme_color": "#080611",
+  "icons": [{ "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png", "purpose": "any" }]
+}

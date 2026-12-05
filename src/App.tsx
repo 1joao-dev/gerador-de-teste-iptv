@@ -546,6 +546,9 @@ function App() {
   const [workerAutomationEnabled, setWorkerAutomationEnabled] = useState(false);
   const [diagnosingFutex, setDiagnosingFutex] = useState(false);
   const [futexDiagnostic, setFutexDiagnostic] = useState("");
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushConfigured, setPushConfigured] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
   const [flowRequest, setFlowRequest] = useState<TestRequest | null>(null);
   const [flowStage, setFlowStage] = useState<"form" | "install" | "waiting" | "result">("form");
   const [form, setForm] = useState({ customerName: "", contact: "", device: "", brand: "", brandOther: "" });
@@ -636,6 +639,7 @@ function App() {
     if (authState !== "authenticated") return;
     void checkWorkerHealth(true);
     void refreshHistory(true);
+    void loadPushStatus();
     if (userRole === "admin") {
       void loadAccessKeys(true);
       void loadClients(true);
@@ -1171,6 +1175,79 @@ function App() {
       setWorkerHealth("offline");
       setWorkerAutomationEnabled(false);
       if (!silent) setToast(error instanceof Error ? error.message : "Não foi possível conectar ao worker.");
+    }
+  }
+
+  async function loadPushStatus() {
+    try {
+      const response = await apiRequest("/api/push/config");
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || "Não foi possível consultar notificações.");
+      setPushConfigured(result.enabled === true);
+      setPushEnabled(result.subscribed === true && "Notification" in window && Notification.permission === "granted");
+    } catch {
+      setPushConfigured(false);
+      setPushEnabled(false);
+    }
+  }
+
+  function decodeVapidKey(value: string) {
+    const padding = "=".repeat((4 - value.length % 4) % 4);
+    const base64 = (value + padding).replace(/-/g, "+").replace(/_/g, "/");
+    return Uint8Array.from(window.atob(base64), (char) => char.charCodeAt(0));
+  }
+
+  async function enablePushNotifications() {
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+      setToast("Este navegador não oferece suporte a notificações push.");
+      return;
+    }
+    setPushBusy(true);
+    try {
+      const configResponse = await apiRequest("/api/push/config");
+      const config = await configResponse.json().catch(() => ({}));
+      if (!configResponse.ok || !config.enabled || !config.publicKey) {
+        throw new Error(config.message || "As chaves VAPID ainda não foram configuradas no servidor.");
+      }
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") throw new Error("Permissão de notificações não concedida.");
+      const registration = await navigator.serviceWorker.ready;
+      let subscription = await registration.pushManager.getSubscription();
+      if (!subscription) {
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: decodeVapidKey(config.publicKey),
+        });
+      }
+      const response = await apiRequest("/api/push/subscribe", {
+        method: "POST",
+        body: JSON.stringify({ subscription: subscription.toJSON() }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || "Não foi possível ativar notificações.");
+      setPushEnabled(true);
+      setToast("Notificações ativadas neste dispositivo.");
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Não foi possível ativar notificações.");
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
+  async function disablePushNotifications() {
+    setPushBusy(true);
+    try {
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.getSubscription();
+      if (subscription) await subscription.unsubscribe();
+      const response = await apiRequest("/api/push/unsubscribe", { method: "POST", body: JSON.stringify({}) });
+      if (!response.ok) throw new Error("Não foi possível remover a inscrição no servidor.");
+      setPushEnabled(false);
+      setToast("Notificações desativadas neste dispositivo.");
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Não foi possível desativar notificações.");
+    } finally {
+      setPushBusy(false);
     }
   }
 
@@ -2300,6 +2377,23 @@ function App() {
                     </div>
                   </form>
                   <div className="profile-storage-note"><ShieldCheck size={14} /><span>Foto e personalizações sincronizadas com sua conta para aparecerem também aos administradores. Sua senha é gerenciada pelo serviço de autenticação.</span></div>
+                </section>
+
+                <section className="panel settings-panel">
+                  <div className="settings-heading">
+                    <span className="settings-icon"><Bell size={19} /></span>
+                    <div><h3>Notificações</h3><p>Receba um aviso quando um teste for concluído ou apresentar erro.</p></div>
+                    <span className={"config-value " + (pushEnabled ? "configured" : "pending")}>{pushEnabled ? "Ativas" : pushConfigured ? "Desativadas" : "Configuração pendente"}</span>
+                  </div>
+                  <div className="settings-row">
+                    <div><strong>Notificações neste dispositivo</strong><small>Receba atualizações mesmo quando o IPTV Flow não estiver aberto, se o sistema permitir.</small></div>
+                    <button className={pushEnabled ? "secondary-button" : "primary-button"} type="button" onClick={() => void (pushEnabled ? disablePushNotifications() : enablePushNotifications())} disabled={pushBusy || !pushConfigured}>
+                      {pushBusy ? <LoaderCircle className="spin" size={14} /> : <Bell size={14} />}
+                      {pushBusy ? "Aguarde..." : pushEnabled ? "Desativar" : "Ativar notificações"}
+                    </button>
+                  </div>
+                  {!pushConfigured && <div className="settings-callout"><ShieldCheck size={16} /><p>O aplicativo está preparado. Falta cadastrar VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY e VAPID_SUBJECT nas variáveis do serviço Worker no Railway.</p></div>}
+                  {pushConfigured && !pushEnabled && <p className="profile-storage-note"><Smartphone size={14} /> No iPhone, adicione o IPTV Flow à Tela de Início e abra pelo ícone para ativar notificações.</p>}
                 </section>
 
                 <section className="panel settings-panel password-settings-panel">

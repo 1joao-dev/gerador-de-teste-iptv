@@ -22,12 +22,17 @@ import {
 } from "./futex-automation.js";
 import { extractRecommendedApp } from "./futex-parser.js";
 import { AuthStore } from "./auth-store.js";
+import webpush from "web-push";
 
 const app = express();
 const dataEncryptionKey = createDataEncryptionKey(process.env.DATA_ENCRYPTION_KEY, process.env.NODE_ENV === "production");
 const port = Number(process.env.PORT || 8787);
 const dataDirectory = path.resolve(process.env.DATA_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), "data"));
 const jobsFile = path.join(dataDirectory, "jobs.json");
+const pushSubscriptionsFile = path.join(dataDirectory, "push-subscriptions.json");
+const pushSubscriptions = new Map();
+const pushConfigured = Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY && process.env.VAPID_SUBJECT);
+if (pushConfigured) webpush.setVapidDetails(process.env.VAPID_SUBJECT, process.env.VAPID_PUBLIC_KEY, process.env.VAPID_PRIVATE_KEY);
 const jobs = new Map();
 const sessions = new Map();
 const busySessions = new Set();
@@ -136,12 +141,44 @@ async function loadJobs() {
   }
 }
 
+async function persistPushSubscriptions() {
+  await fs.mkdir(dataDirectory, { recursive: true, mode: "0o700" });
+  const temp = pushSubscriptionsFile + ".tmp";
+  await fs.writeFile(temp, JSON.stringify([...pushSubscriptions.entries()], null, 2), { encoding: "utf8", mode: 0o600 });
+  await fs.rename(temp, pushSubscriptionsFile);
+}
+async function loadPushSubscriptions() {
+  try {
+    const stored = JSON.parse(await fs.readFile(pushSubscriptionsFile, "utf8"));
+    if (Array.isArray(stored)) for (const [username, subscription] of stored) {
+      if (typeof username === "string" && subscription?.endpoint && subscription?.keys?.p256dh && subscription?.keys?.auth) pushSubscriptions.set(username, subscription);
+    }
+  } catch (error) {
+    if (error?.code !== "ENOENT") console.error("Não foi possível carregar inscrições push:", error?.message || "erro desconhecido");
+  }
+}
+async function notifyJobOwner(job) {
+  if (!pushConfigured || !job?.ownerUsername) return;
+  const subscription = pushSubscriptions.get(job.ownerUsername);
+  if (!subscription) return;
+  const title = job.status === "completed" ? "Teste IPTV concluído" : "Não foi possível concluir o teste";
+  const body = job.status === "completed" ? "Os dados do teste já estão disponíveis no IPTV Flow." : (job.message || "Abra o IPTV Flow para conferir o atendimento.");
+  try {
+    await webpush.sendNotification(subscription, JSON.stringify({ title, body, url: "/?page=history", tag: "iptv-flow-" + job.id }), { TTL: 3600 });
+  } catch (error) {
+    if ([404, 410].includes(error?.statusCode)) {
+      pushSubscriptions.delete(job.ownerUsername);
+      await persistPushSubscriptions();
+    } else console.error("Falha ao enviar notificação push:", error?.message || "erro desconhecido");
+  }
+}
 function updateJob(id, patch) {
   const current = jobs.get(id);
   if (!current) return undefined;
   const next = { ...current, ...patch, updatedAt: new Date().toISOString() };
   jobs.set(id, next);
   void persistJobs();
+  if (["completed", "failed"].includes(next.status) && current.status !== next.status) void notifyJobOwner(next);
   return next;
 }
 
@@ -430,6 +467,29 @@ app.post("/api/auth/users/role", async (req, res) => {
   }
 });
 
+app.get("/api/push/config", (req, res) => {
+  const identity = requestIdentity(req);
+  if (!identity.username) return res.status(401).json({ message: "Sessão inválida." });
+  return res.json({ enabled: pushConfigured, publicKey: pushConfigured ? process.env.VAPID_PUBLIC_KEY : "", subscribed: pushSubscriptions.has(identity.username) });
+});
+app.post("/api/push/subscribe", async (req, res) => {
+  const identity = requestIdentity(req);
+  if (!identity.username) return res.status(401).json({ message: "Sessão inválida." });
+  if (!pushConfigured) return res.status(503).json({ message: "Configure as chaves VAPID no Railway para ativar notificações." });
+  const sub = req.body?.subscription;
+  if (!sub || typeof sub.endpoint !== "string" || !sub.endpoint.startsWith("https://") || typeof sub.keys?.p256dh !== "string" || typeof sub.keys?.auth !== "string") return res.status(400).json({ message: "Inscrição de notificações inválida." });
+  pushSubscriptions.set(identity.username, { endpoint: sub.endpoint, expirationTime: sub.expirationTime ?? null, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } });
+  try { await persistPushSubscriptions(); return res.json({ subscribed: true }); }
+  catch { pushSubscriptions.delete(identity.username); return res.status(500).json({ message: "Não foi possível salvar a inscrição." }); }
+});
+app.post("/api/push/unsubscribe", async (req, res) => {
+  const identity = requestIdentity(req);
+  if (!identity.username) return res.status(401).json({ message: "Sessão inválida." });
+  pushSubscriptions.delete(identity.username);
+  try { await persistPushSubscriptions(); return res.json({ subscribed: false }); }
+  catch { return res.status(500).json({ message: "Não foi possível remover a inscrição." }); }
+});
+
 app.get("/api/health", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.json({
@@ -700,6 +760,7 @@ app.post("/api/test-requests/:id/app-confirmation", (req, res) => {
 });
 
 await loadJobs();
+await loadPushSubscriptions();
 await authStore.init();
 
 const server = app.listen(port, () => {

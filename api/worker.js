@@ -2,6 +2,8 @@ import { isSameOriginRequest, verifyUserSession } from "../lib/admin-auth.js";
 
 const allowedRoutes = [
   { method: "GET", pattern: /^\/api\/health$/ },
+  { method: "GET", pattern: /^\/api\/push\/config$/ },
+  { method: "POST", pattern: /^\/api\/push\/(subscribe|unsubscribe)$/ },
   { method: "GET", pattern: /^\/api\/diagnostics\/futex$/ },
   { method: "GET", pattern: /^\/api\/auth\/profile$/ },
   { method: "POST", pattern: /^\/api\/auth\/profile$/ },

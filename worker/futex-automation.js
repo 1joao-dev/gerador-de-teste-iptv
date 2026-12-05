@@ -907,7 +907,7 @@ export async function startFutexSession(payload, onProgress = () => {}) {
   }
 }
 
-async function waitForFutexAccessResult(session, timeout = 45_000) {
+async function waitForFutexAccessResult(session, timeout = 45_000, previousBotCount = 0) {
   const scope = session.scope || session.page;
   const startedAt = Date.now();
   let conversation;
@@ -916,7 +916,14 @@ async function waitForFutexAccessResult(session, timeout = 45_000) {
   while (Date.now() - startedAt < timeout) {
     conversation = await readFutexConversation(session).catch(() => conversation);
     text = await visibleText(scope).catch(() => text);
-    const result = conversation?.result || extractResult(text);
+    const newAssistantReply = (conversation?.chatMessages || [])
+      .filter((item) => item.role === "assistant")
+      .slice(previousBotCount)
+      .map((item) => item.text)
+      .join("\n");
+    const result = conversation?.result
+      || extractResult(text)
+      || extractResult(newAssistantReply, { allowUnmarked: true });
     if (result) return { result, conversation, text };
     await session.page.waitForTimeout(500).catch(() => undefined);
   }
@@ -932,7 +939,7 @@ export async function continueFutexSession(session, installed) {
     try {
       const before = await readFutexConversation(session).catch(() => ({ chatBotCount: 0 }));
       await clickChoiceAny(scope, ["Sim, consegui", "Sim, consegui instalar", "Já instalei", "Sim"]);
-      const { result, conversation, text } = await waitForFutexAccessResult(session, 45_000);
+      const { result, conversation, text } = await waitForFutexAccessResult(session, 45_000, before.chatBotCount);
       if (result) {
         const assistantTranscript = conversation?.chatMessages
           .filter((item) => item.role === "assistant")

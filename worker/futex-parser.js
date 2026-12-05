@@ -109,9 +109,9 @@ export function extractDuration(text) {
   return match?.[1]?.trim() || undefined;
 }
 
-const knownAccessLabels = /^(c[oó]digo(?: de acesso| uniplay| de ativa[cç][aã]o)?|usu[aá]rio|login|senha|password|url(?: de acesso| do servidor| do portal| do player)?|server url|portal url|servidor|server|host|portal|dns|mac(?: address)?|pin|playlist|lista m3u|m3u(?: url)?|device id|device key|client id|account id|token|key|chave|serial|porta|username|e-?mail|email|link(?: de acesso| do teste)?|endereço(?: do servidor| do portal)?|endereco(?: do servidor| do portal)?|xtream codes|duração|duracao|validade|expiração|expiracao)$/i;
+const knownAccessLabels = /^(c[oó]digo(?: de acesso| uniplay| de ativa[cç][aã]o| do cliente| da lista| do aparelho)?|usu[aá]rio(?: de acesso)?|nome de usu[aá]rio|login(?: de acesso)?|senha(?: de acesso)?|password|pass|url(?: de acesso| do servidor| do portal| do player| m3u| da playlist| da lista)?|server url|portal url|playlist url|m3u url|servidor|server|host|portal|dns|mac(?: address)?|pin|playlist|lista m3u|m3u(?: url)?|device id|device key|client id|account id|token|key|chave(?: de acesso)?|serial|porta|username|user|e-?mail|email|link(?: de acesso| do teste)?|endereço(?: do servidor| do portal)?|endereco(?: do servidor| do portal)?|xtream codes|duração|duracao|validade|expiração|expiracao)$/i;
 
-const credentialLabels = /^(c[oó]digo(?: de acesso| uniplay| de ativa[cç][aã]o)?|usu[aá]rio|login|senha|password|url(?: de acesso| do servidor| do portal| do player)?|server url|portal url|servidor|server|host|portal|dns|mac(?: address)?|pin|playlist|lista m3u|m3u(?: url)?|device id|device key|client id|account id|token|key|chave|serial|porta|username|e-?mail|email|link(?: de acesso| do teste)?|endereço(?: do servidor| do portal)?|endereco(?: do servidor| do portal)?|xtream codes|dados de acesso)$/i;
+const credentialLabels = /^(c[oó]digo(?: de acesso| uniplay| de ativa[cç][aã]o| do cliente| da lista| do aparelho)?|usu[aá]rio(?: de acesso)?|nome de usu[aá]rio|login(?: de acesso)?|senha(?: de acesso)?|password|pass|url(?: de acesso| do servidor| do portal| do player| m3u| da playlist| da lista)?|server url|portal url|playlist url|m3u url|servidor|server|host|portal|dns|mac(?: address)?|pin|playlist|lista m3u|m3u(?: url)?|device id|device key|client id|account id|token|key|chave(?: de acesso)?|serial|porta|username|user|e-?mail|email|link(?: de acesso| do teste)?|endereço(?: do servidor| do portal)?|endereco(?: do servidor| do portal)?|xtream codes|dados de acesso)$/i;
 
 function cleanLabel(value) {
   return value.replace(/^[\s•\-–—📌🔑✅☑️]+/u, "").replace(/[*_]+/g, "").trim();
@@ -130,7 +130,7 @@ function isHttpUrl(value) {
   }
 }
 
-export function extractAccessDetails(text) {
+export function extractAccessDetails(text, { allowUnmarked = false } = {}) {
   const singleLineAccessUrl = String(text || "").trim().match(
     /^(?:seus\s+)?dados\s+de\s+acesso\s*[:\-]\s*(https?:\/\/\S+)$/i,
   );
@@ -151,9 +151,11 @@ export function extractAccessDetails(text) {
     "aqui estão os dados",
   ];
   const markerIndex = markers.reduce((latest, marker) => Math.max(latest, lower.lastIndexOf(marker)), -1);
-  if (markerIndex < 0) return [];
+  if (markerIndex < 0 && !allowUnmarked) return [];
 
-  let tail = text.slice(markerIndex);
+  // O fallback sem cabeçalho só é habilitado para a resposta nova da FUTEX
+  // após a confirmação de instalação, nunca para o histórico inteiro da conversa.
+  let tail = markerIndex >= 0 ? text.slice(markerIndex) : text;
   tail = tail.split(/(?:aguarde|para efetuar o pagamento|antes de efetuar o pagamento|volte ao site onde)/i)[0];
 
   const lines = tail
@@ -191,7 +193,8 @@ export function extractAccessDetails(text) {
     }
 
     if (/^https?:\/\//i.test(line)) {
-      if (isHttpUrl(line)) add("URL de acesso", line);
+      const looksLikePlaylist = /\.(?:m3u8?|xml)(?:[?#]|$)|(?:get|player_api)\.php/i.test(line);
+      if (isHttpUrl(line) && (markerIndex >= 0 || looksLikePlaylist)) add("URL de acesso", line);
       continue;
     }
 
@@ -217,11 +220,27 @@ export function extractAccessDetails(text) {
     if (urls.length === 1) details.push({ label: "Dados de acesso", value: urls[0] });
   }
 
+  if (markerIndex < 0 && allowUnmarked) {
+    const credentialCount = details.filter(({ label, value }) =>
+      credentialLabels.test(label)
+      && !/^(?:duração|duracao|validade|expiração|expiracao)$/i.test(label)
+      && Boolean(value?.trim()),
+    ).length;
+    const hasExplicitAccessUrl = details.some(({ label, value }) =>
+      /^(?:url(?: de acesso| do servidor| do portal| do player| m3u| da playlist| da lista)?|server url|portal url|playlist url|m3u url)$/i.test(label)
+      && isHttpUrl(value),
+    );
+
+    // Sem um cabeçalho da FUTEX, exige pelo menos dois campos de credenciais
+    // ou uma URL explicitamente identificada como endereço de acesso.
+    if (credentialCount < 2 && !hasExplicitAccessUrl) return [];
+  }
+
   return details;
 }
 
-export function extractResult(text) {
-  const accessDetails = extractAccessDetails(text);
+export function extractResult(text, options = {}) {
+  const accessDetails = extractAccessDetails(text, options);
   const hasCredentials = accessDetails.some(({ label, value }) => {
     if (!credentialLabels.test(label)) return false;
     if (/^dados de acesso$/i.test(label)) return isHttpUrl(value);

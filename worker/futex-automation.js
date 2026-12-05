@@ -958,13 +958,26 @@ export async function continueFutexSession(session, installed) {
         };
       }
 
-      const replied = (conversation?.chatBotCount || 0) > (before.chatBotCount || 0);
-      return {
-        status: "needs_human",
-        message: replied
-          ? "A FUTEX respondeu, mas não retornou credenciais de acesso reconhecíveis. O teste não foi marcado como concluído para evitar mostrar dados incorretos. Gere uma nova solicitação ou consulte o diagnóstico."
-          : "A FUTEX não retornou os dados de acesso no tempo esperado. O teste não foi marcado como concluído. Tente novamente mais tarde.",
-      };
+      // A FUTEX pode apresentar uma etapa adicional após a confirmação do aplicativo
+      // (por exemplo, uma pergunta com opções) antes de liberar as credenciais.
+      // Reutiliza o interpretador de etapas para preservar essas opções e permitir
+      // que o usuário continue o mesmo atendimento pelo IPTV Flow.
+      const nextStep = await interpretFutexStep(session);
+      if (nextStep.status === "completed") {
+        const assistantTranscript = (conversation?.chatMessages || [])
+          .filter((item) => item.role === "assistant")
+          .map((item) => item.text)
+          .join("\n");
+        const recommendedApp = session.recommendedApp || extractRecommendedApp(assistantTranscript);
+        const appGuideUrl = await extractGuideUrl(scope);
+        await closeFutexSession(session);
+        return {
+          ...nextStep,
+          ...(recommendedApp ? { recommendedApp } : {}),
+          ...(appGuideUrl ? { appGuideUrl } : {}),
+        };
+      }
+      return nextStep;
     } catch (error) {
       return {
         status: "needs_human",

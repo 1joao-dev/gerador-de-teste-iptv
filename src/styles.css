@@ -3665,3 +3665,145 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   }
   .page-section::after { display: none !important; }
 }
+
+
+/* IPTV Flow — animated brand transition overlay */
+.flow-transition-overlay {
+  position: fixed;
+  z-index: 99999;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 50% 48%, rgba(76,54,151,.38), transparent 37%),
+    radial-gradient(ellipse at 50% 100%, rgba(0,177,220,.10), transparent 42%),
+    rgba(5,7,17,.97);
+  backdrop-filter: blur(18px);
+  animation: flow-overlay-in .18s ease-out both;
+}
+.flow-transition-overlay::before,
+.flow-transition-overlay::after {
+  position: absolute;
+  inset: -30%;
+  pointer-events: none;
+  content: "";
+  background: repeating-linear-gradient(0deg, transparent 0 47px, rgba(153,132,255,.045) 48px, transparent 49px);
+  transform: perspective(500px) rotateX(58deg) scale(1.5);
+  animation: flow-grid-drift 2.2s linear infinite;
+}
+.flow-transition-overlay::after {
+  background: repeating-linear-gradient(90deg, transparent 0 47px, rgba(82,208,230,.04) 48px, transparent 49px);
+  animation-duration: 2.8s;
+}
+.flow-transition-aura {
+  position: absolute;
+  width: min(68vw, 330px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent, rgba(148,91,255,.34), transparent, rgba(49,203,232,.28), transparent);
+  filter: blur(25px);
+  animation: flow-aura-spin 2.4s linear infinite;
+}
+.flow-transition-orbit {
+  position: absolute;
+  width: 210px;
+  height: 210px;
+  border: 1px solid rgba(169,143,255,.48);
+  border-radius: 35%;
+  box-shadow: 0 0 28px rgba(140,103,255,.13), inset 0 0 22px rgba(140,103,255,.08);
+  animation: flow-orbit-spin 1.6s cubic-bezier(.6,.1,.3,.9) infinite;
+}
+.flow-transition-orbit-two {
+  width: 174px;
+  height: 174px;
+  border-color: rgba(73,213,231,.48);
+  border-radius: 50%;
+  animation-direction: reverse;
+  animation-duration: 2.1s;
+}
+.flow-transition-logo {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  width: 112px;
+  height: 112px;
+  place-items: center;
+  border: 1px solid rgba(202,181,255,.62);
+  border-radius: 32px;
+  background: linear-gradient(145deg, rgba(137,92,255,.28), rgba(16,24,48,.92));
+  box-shadow: 0 0 0 9px rgba(137,99,255,.08), 0 0 55px rgba(132,89,255,.42), inset 0 1px rgba(255,255,255,.2);
+  animation: flow-logo-arrive .72s cubic-bezier(.16,.84,.22,1) both, flow-logo-float 1.4s .72s ease-in-out infinite;
+}
+.flow-transition-wordmark {
+  position: relative;
+  z-index: 2;
+  margin-top: 30px;
+  color: #fff;
+  font-family: Manrope, sans-serif;
+  font-size: 23px;
+  font-weight: 850;
+  letter-spacing: 2px;
+  animation: flow-text-rise .55s .12s both;
+}
+.flow-transition-wordmark span { color: #a98cff; }
+.flow-transition-caption {
+  position: relative;
+  z-index: 2;
+  margin-top: 8px;
+  color: #8f96b4;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 3px;
+  animation: flow-text-rise .55s .2s both;
+}
+.flow-transition-progress {
+  position: relative;
+  z-index: 2;
+  width: 150px;
+  height: 3px;
+  margin-top: 25px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgba(154,137,210,.18);
+}
+.flow-transition-progress i {
+  display: block;
+  width: 42%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #8b63ff, #57d8ed);
+  box-shadow: 0 0 14px rgba(133,104,255,.8);
+  animation: flow-progress-run .72s ease-in-out both;
+}
+@keyframes flow-overlay-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes flow-grid-drift { from { translate: 0 0; } to { translate: 0 48px; } }
+@keyframes flow-aura-spin { to { rotate: 360deg; } }
+@keyframes flow-orbit-spin { 0% { transform: rotate(0) scale(.86); } 50% { transform: rotate(180deg) scale(1.08); } 100% { transform: rotate(360deg) scale(.86); } }
+@keyframes flow-logo-arrive { from { opacity: 0; transform: scale(.35) rotate(-24deg); filter: blur(10px); } to { opacity: 1; transform: scale(1) rotate(0); filter: blur(0); } }
+@keyframes flow-logo-float { 0%,100% { translate: 0 0; } 50% { translate: 0 -7px; } }
+@keyframes flow-text-rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes flow-progress-run { from { transform: translateX(-115%); } to { transform: translateX(240%); } }
+/* The branded overlay replaces the previous flat light-sweep transition. */
+.page-section { animation: none !important; }
+.page-section::after { display: none !important; }
+@media (max-width: 680px) {
+  .flow-transition-logo { width: 98px; height: 98px; border-radius: 28px; }
+  .flow-transition-orbit { width: 184px; height: 184px; }
+  .flow-transition-orbit-two { width: 154px; height: 154px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flow-transition-overlay,
+  .flow-transition-overlay::before,
+  .flow-transition-overlay::after,
+  .flow-transition-aura,
+  .flow-transition-orbit,
+  .flow-transition-logo,
+  .flow-transition-wordmark,
+  .flow-transition-caption,
+  .flow-transition-progress i {
+    animation: none !important;
+  }
+}

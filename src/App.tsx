@@ -487,6 +487,7 @@ function StatusPill({ status }: { status: RequestStatus }) {
 
 function App() {
   const [page, setPage] = useState<Page>("overview");
+  const [pageTransitioning, setPageTransitioning] = useState(false);
   const [requests, setRequests] = useState<TestRequest[]>([]);
   const [authState, setAuthState] = useState<"checking" | "authenticated" | "unauthenticated">("checking");
   const [adminUsername, setAdminUsername] = useState("1joaodev");
@@ -681,6 +682,9 @@ function App() {
       setToast("Esta área é exclusiva para administradores.");
       return;
     }
+    if (nextPage === page) { setMobileMenuOpen(false); return; }
+    setPageTransitioning(true);
+    window.setTimeout(() => setPageTransitioning(false), 820);
     if (nextPage === "new") { setFlowStage("form"); setFlowRequest(null); }
     if (nextPage === "access") {
       void loadAccessKeys(true);
@@ -1722,6 +1726,17 @@ function App() {
       data-motion={profileDraft.motionEnabled === false ? "off" : "on"}
       style={{ "--theme-custom-accent": profileDraft.customAccent || "#8b6bfa" } as CSSProperties}
     >
+      {pageTransitioning && (
+        <div className="flow-transition-overlay" aria-hidden="true">
+          <div className="flow-transition-aura" />
+          <div className="flow-transition-orbit flow-transition-orbit-one" />
+          <div className="flow-transition-orbit flow-transition-orbit-two" />
+          <div className="flow-transition-logo"><FlowMark size={58} /></div>
+          <div className="flow-transition-wordmark">IPTV<span>FLOW</span></div>
+          <div className="flow-transition-caption">CARREGANDO EXPERIÊNCIA</div>
+          <div className="flow-transition-progress"><i /></div>
+        </div>
+      )}
       <aside className={"sidebar " + (mobileMenuOpen ? "sidebar-open" : "")}>
         <div className="brand-lockup">
           <div className="brand-mark"><FlowMark size={31} /></div>

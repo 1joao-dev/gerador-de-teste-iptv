@@ -189,3 +189,41 @@ test("normaliza acentos, emojis e pontuação sem alterar o rótulo retornado", 
   assert.equal(normalizeFutexOption("📺 TV Android"), "tv android");
   assert.equal(matchFutexOption(["📺 TV Android"], ["TV Android"]), "📺 TV Android");
 });
+
+test("reconhece credenciais rotuladas sem cabeçalho na resposta final da FUTEX", () => {
+  const text = [
+    "URL do servidor: https://portal.exemplo",
+    "Nome de usuário: cliente-lg",
+    "Senha de acesso: senha123",
+  ].join("\n");
+
+  // O parser continua estrito por padrão para não interpretar conversa comum como acesso.
+  assert.equal(extractResult(text), undefined);
+
+  const result = extractResult(text, { allowUnmarked: true });
+  assert.equal(result.status, "completed");
+  assert.deepEqual(result.accessDetails, [
+    { label: "URL do servidor", value: "https://portal.exemplo" },
+    { label: "Nome de usuário", value: "cliente-lg" },
+    { label: "Senha de acesso", value: "senha123" },
+  ]);
+});
+
+test("aceita uma URL explicitamente rotulada na resposta final sem cabeçalho", () => {
+  const result = extractResult("URL: https://portal.exemplo/login", { allowUnmarked: true });
+  assert.equal(result.status, "completed");
+  assert.deepEqual(result.accessDetails, [
+    { label: "URL", value: "https://portal.exemplo/login" },
+  ]);
+});
+
+test("não marca conversa genérica como concluída no fallback sem cabeçalho", () => {
+  assert.equal(
+    extractResult("A senha do aplicativo é necessária para continuar.", { allowUnmarked: true }),
+    undefined,
+  );
+  assert.equal(
+    extractResult("Senha: use a senha cadastrada para entrar.", { allowUnmarked: true }),
+    undefined,
+  );
+});

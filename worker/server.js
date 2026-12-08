@@ -19,6 +19,8 @@ import {
   clickFutexChatOption,
   chooseFutexOptionAndInterpret,
   inspectFutexPage,
+  isCloudflareChallenge,
+  resumeFutexAfterCloudflare,
 } from "./futex-automation.js";
 import { extractRecommendedApp } from "./futex-parser.js";
 import { AuthStore } from "./auth-store.js";
@@ -122,12 +124,16 @@ async function loadJobs() {
       }
 
       const interrupted = ["queued", "running", "awaiting_app"].includes(restored.status)
-        || (restored.status === "needs_human" && Array.isArray(restored.chatOptions) && restored.chatOptions.length > 0);
+        || (restored.status === "needs_human" && (
+        (Array.isArray(restored.chatOptions) && restored.chatOptions.length > 0)
+        || restored.captchaRequired === true
+      ));
       jobs.set(item.id, interrupted
         ? {
             ...restored,
             status: "needs_human",
             chatOptions: [],
+            captchaRequired: false,
             message: "O worker foi reiniciado e a sessão do navegador não pode ser retomada. Inicie uma nova solicitação.",
             updatedAt: new Date().toISOString(),
           }
@@ -202,7 +208,10 @@ function requireApiToken(req, res, next) {
 function activeCount() {
   return [...jobs.values()].filter((job) =>
     ["queued", "running", "awaiting_app"].includes(job.status)
-      || (job.status === "needs_human" && Array.isArray(job.chatOptions) && job.chatOptions.length > 0),
+      || (job.status === "needs_human" && (
+        (Array.isArray(job.chatOptions) && job.chatOptions.length > 0)
+        || job.captchaRequired === true
+      )),
   ).length;
 }
 
@@ -596,7 +605,11 @@ app.post("/api/test-requests", async (req, res) => {
         sessions.set(id, session);
       }
       updateJob(id, result);
-      if (result.status === "completed" || (result.status === "needs_human" && !result.chatOptions?.length)) {
+      if (result.status === "completed" || (
+        result.status === "needs_human"
+        && !result.chatOptions?.length
+        && result.captchaRequired !== true
+      )) {
         closeSessionForJob(id, session);
       }
     } catch (error) {
@@ -652,8 +665,90 @@ app.get("/api/test-requests/:id", async (req, res) => {
     }
   }
 
+  let captchaView;
+  if (session && job.captchaRequired === true && !busySessions.has(req.params.id)) {
+    const challengeActive = await isCloudflareChallenge(session).catch(() => true);
+    if (challengeActive) {
+      try {
+        const viewport = session.page.viewportSize() || { width: 1365, height: 900 };
+        const screenshot = await session.page.screenshot({ type: "jpeg", quality: 62, timeout: 8_000 });
+        captchaView = {
+          image: "data:image/jpeg;base64," + screenshot.toString("base64"),
+          width: viewport.width,
+          height: viewport.height,
+        };
+      } catch {
+        // Mantém a etapa de verificação ativa; a próxima consulta tentará novamente.
+      }
+    } else {
+      busySessions.add(req.params.id);
+      job = updateJob(req.params.id, {
+        status: "running",
+        captchaRequired: false,
+        message: "Verificação humana confirmada. Retomando o atendimento da FUTEX.",
+      }) || job;
+      void (async () => {
+        try {
+          const result = await resumeFutexAfterCloudflare(session);
+          updateJob(req.params.id, { ...result, manualChat: false });
+          if (result.status === "completed" || (
+            result.status === "needs_human"
+            && !result.chatOptions?.length
+            && result.captchaRequired !== true
+          )) {
+            closeSessionForJob(req.params.id, session);
+          }
+        } catch (error) {
+          updateJob(req.params.id, {
+            status: "failed",
+            captchaRequired: false,
+            message: error instanceof Error ? error.message : "Não foi possível retomar o atendimento após a verificação.",
+            internalError: String(error),
+          });
+          closeSessionForJob(req.params.id, session);
+        } finally {
+          busySessions.delete(req.params.id);
+        }
+      })();
+    }
+  }
+
   res.setHeader("Cache-Control", "no-store");
-  return res.json(safeJob(jobs.get(req.params.id) || job));
+  return res.json({
+    ...safeJob(jobs.get(req.params.id) || job),
+    ...(captchaView ? { captchaView } : {}),
+  });
+});
+
+app.post("/api/test-requests/:id/captcha-action", async (req, res) => {
+  const job = jobs.get(req.params.id);
+  if (!job || !canAccessJob(req, job)) return res.status(404).json({ message: "Solicitação não encontrada." });
+  if (job.captchaRequired !== true) {
+    return res.status(409).json({ message: "A FUTEX não está aguardando uma verificação humana nesta solicitação." });
+  }
+  const session = sessions.get(req.params.id);
+  if (!session || session.closed) {
+    return res.status(409).json({ message: "A sessão da FUTEX expirou. Será necessário iniciar um novo atendimento." });
+  }
+  if (busySessions.has(req.params.id)) {
+    return res.status(409).json({ message: "A verificação está sendo processada. Aguarde um instante." });
+  }
+
+  const x = Number(req.body?.x);
+  const y = Number(req.body?.y);
+  const viewport = session.page.viewportSize() || { width: 1365, height: 900 };
+  if (!Number.isFinite(x) || !Number.isFinite(y)
+    || x < 0 || y < 0 || x >= viewport.width || y >= viewport.height) {
+    return res.status(400).json({ message: "Toque inválido para a tela de verificação." });
+  }
+
+  try {
+    await session.page.mouse.click(x, y, { delay: 80 });
+    session.startedAt = Date.now();
+    return res.status(202).json(safeJob(job));
+  } catch {
+    return res.status(502).json({ message: "Não foi possível enviar o toque para a tela da FUTEX." });
+  }
 });
 
 app.post("/api/test-requests/:id/chat", (req, res) => {
@@ -698,7 +793,11 @@ app.post("/api/test-requests/:id/chat", (req, res) => {
           ? await clickFutexChatOption(session, option)
           : await chooseFutexOptionAndInterpret(session, option);
       updateJob(req.params.id, { ...result, ...(job.manualChat ? { manualChat: true } : {}) });
-      if (result.status === "completed" || (result.status === "needs_human" && !result.chatOptions?.length)) {
+      if (result.status === "completed" || (
+        result.status === "needs_human"
+        && !result.chatOptions?.length
+        && result.captchaRequired !== true
+      )) {
         closeSessionForJob(req.params.id, session);
       }
     } catch (error) {
@@ -743,7 +842,11 @@ app.post("/api/test-requests/:id/app-confirmation", (req, res) => {
         ...result,
         appInstalled: req.body.installed,
       });
-      if (result.status === "completed" || (result.status === "needs_human" && !result.chatOptions?.length)) {
+      if (result.status === "completed" || (
+        result.status === "needs_human"
+        && !result.chatOptions?.length
+        && result.captchaRequired !== true
+      )) {
         closeSessionForJob(req.params.id, session);
       }
     } catch (error) {

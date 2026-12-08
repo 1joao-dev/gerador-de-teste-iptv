@@ -11,6 +11,7 @@ const allowedRoutes = [
   { method: "POST", pattern: /^\/api\/test-requests$/ },
   { method: "GET", pattern: /^\/api\/test-requests\/[0-9a-f-]{36}$/i },
   { method: "POST", pattern: /^\/api\/test-requests\/[0-9a-f-]{36}\/chat$/i },
+  { method: "POST", pattern: /^\/api\/test-requests\/[0-9a-f-]{36}\/captcha-action$/i },
   { method: "POST", pattern: /^\/api\/test-requests\/[0-9a-f-]{36}\/app-confirmation$/i },
 ];
 

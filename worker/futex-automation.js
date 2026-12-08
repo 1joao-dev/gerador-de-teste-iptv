@@ -1102,6 +1102,24 @@ export async function startFutexSession(payload, onProgress = () => {}) {
     }
   });
 
+  page.on("requestfailed", (request) => {
+    try {
+      const url = new URL(request.url());
+      const failure = request.failure()?.errorText || "";
+      if (
+        url.hostname === "chatx.site"
+        && /\/widget(?:\/|\.js)/i.test(url.pathname)
+        && /ERR_BLOCKED_BY_RESPONSE\.NotSameOrigin|ERR_ABORTED/i.test(failure)
+      ) {
+        // Usa a URL pública de entrada; ela redireciona para a versão atual do widget.
+        // Abrir esse endereço como página principal permite a verificação humana.
+        session.widgetChallengeUrl = "https://chatx.site/widget.js";
+      }
+    } catch {
+      // Eventos de rede não devem interromper o atendimento.
+    }
+  });
+
   try {
     return await runFutexAutomation(session, payload, reportProgress);
   } catch (error) {

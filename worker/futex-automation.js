@@ -79,10 +79,22 @@ async function visibleText(scope) {
 }
 
 async function findChatScope(page) {
+  const chatSurface = [
+    ".messages",
+    '[role="log"]',
+    '[aria-live="polite"]',
+    '[aria-live="assertive"]',
+    ".messages .options",
+    ".messages .cta",
+  ].join(", ");
+
   for (let attempt = 0; attempt < 15; attempt += 1) {
     for (const frame of page.frames()) {
       const input = frame.locator(CHAT_INPUT).filter({ visible: true }).last();
       if (await input.isVisible().catch(() => false)) return frame;
+
+      const surface = frame.locator(chatSurface).filter({ visible: true }).first();
+      if (await surface.isVisible().catch(() => false)) return frame;
     }
     await page.waitForTimeout(1_000);
   }
@@ -562,10 +574,11 @@ export async function startFutexManualSession() {
   try {
     await page.goto(FUTEX_URL, { waitUntil: "domcontentloaded", timeout: 35_000 });
     const scope = await findChatScope(page);
-    const input = scope.locator(CHAT_INPUT).filter({ visible: true }).last();
-    await input.waitFor({ state: "visible", timeout: 30_000 });
     session.scope = scope;
-    await waitForInitialChat(session, 20_000);
+
+    // Não exigir o campo de mensagem antes de ler o primeiro estado do chat:
+    // a FUTEX pode começar com uma saudação ou opções clicáveis.
+    await waitForInitialChat(session, 35_000);
     await page.waitForTimeout(500);
     const chat = await readFutexConversation(session);
     const { result: parsedResult, ...conversation } = chat;
@@ -589,7 +602,7 @@ export async function startFutexManualSession() {
 export async function readFutexConversation(session) {
   if (!session || session.closed) throw new Error("A sessão da FUTEX não está mais ativa.");
   const scope = session.scope || session.page;
-  return scope.locator("body").evaluate(() => {
+  const chat = await scope.locator("body").evaluate(() => {
     const inputSelector = [
       'textarea[aria-label="Mensagem"]',
       'textarea[placeholder*="mensagem" i]',
@@ -604,8 +617,7 @@ export async function readFutexConversation(session) {
       "textarea",
     ].join(", ");
 
-    // A FUTEX pode renderizar o chat em Shadow DOM. Reúne cada raiz aberta
-    // para localizar mensagens e campos mesmo quando a estrutura muda.
+    // Lê também componentes renderizados em raízes Shadow DOM abertas.
     const roots = [];
     const visit = (root) => {
       roots.push(root);
@@ -615,9 +627,6 @@ export async function readFutexConversation(session) {
     };
     visit(document);
 
-    const chatRoot = roots.find((root) => root.querySelector?.(".messages"))
-      || roots.find((root) => root.querySelector?.(inputSelector))
-      || document;
     const isVisible = (element) => {
       if (!element) return false;
       const rect = element.getBoundingClientRect();
@@ -626,23 +635,32 @@ export async function readFutexConversation(session) {
         && style.visibility !== "hidden"
         && style.display !== "none";
     };
-    const inputs = roots.flatMap((root) => Array.from(root.querySelectorAll?.(inputSelector) || []));
+    const unique = (items) => [...new Set(items)];
+    const findAll = (selector) => unique(
+      roots.flatMap((root) => Array.from(root.querySelectorAll?.(selector) || [])),
+    );
+
+    const inputs = findAll(inputSelector);
     const input = inputs.filter(isVisible).at(-1) || inputs.at(-1);
     const inputRoot = input?.getRootNode?.();
-    const root = inputRoot && inputRoot !== document ? inputRoot : chatRoot;
-    const messageContainer = root.querySelector?.(".messages")
-      || root.querySelector?.('[role="log"]')
-      || root.querySelector?.('[aria-live="polite"]')
-      || root.querySelector?.('[aria-live="assertive"]');
+    const chatRoot = roots.find((root) => root.querySelector?.(".messages"))
+      || roots.find((root) => root.querySelector?.('[role="log"], [aria-live="polite"], [aria-live="assertive"]'))
+      || (inputRoot && inputRoot !== document ? inputRoot : document);
+    const messageContainer = roots.map((root) =>
+      root.querySelector?.(".messages")
+        || root.querySelector?.('[role="log"]')
+        || root.querySelector?.('[aria-live="polite"]')
+        || root.querySelector?.('[aria-live="assertive"]'),
+    ).find(Boolean);
+
     const messageSelector = [
       ".messages .msg",
       ".messages .system",
       "[data-message]",
       "[data-role='assistant']",
       "[data-role='user']",
-      "[role='listitem']",
     ].join(", ");
-    const messageNodes = Array.from(root.querySelectorAll?.(messageSelector) || [])
+    const messageNodes = findAll(messageSelector)
       .filter((item) => item.getAttribute("aria-hidden") !== "true" && !item.querySelector(".voice, .gravando"));
     const messages = messageNodes.map((item, index) => {
       const className = String(item.getAttribute("class") || "");
@@ -664,6 +682,7 @@ export async function readFutexConversation(session) {
 
     const optionSelector = [
       ".messages .options .chip",
+      ".messages .chip",
       ".messages .cta",
       "[role='option']",
       "[data-option]",
@@ -672,18 +691,18 @@ export async function readFutexConversation(session) {
       "[class*='options'] .chip",
       "[class*='options'] button",
     ].join(", ");
-    const options = Array.from(root.querySelectorAll?.(optionSelector) || [])
+    const options = findAll(optionSelector)
       .filter(isVisible)
       .map((item) => (item.innerText || item.textContent || "").trim())
       .filter(Boolean)
       .filter((value, index, values) => values.indexOf(value) === index)
       .slice(-8);
 
-    const sendButton = roots.flatMap((item) => Array.from(item.querySelectorAll?.(
+    const sendButton = findAll(
       'button[aria-label*="enviar" i], button[type="submit"], [role="button"][aria-label*="enviar" i]',
-    ) || [])).filter(isVisible).at(-1);
+    ).filter(isVisible).at(-1);
     const transcript = messages.map((item) => item.text).filter(Boolean).join("\n")
-      || (messageContainer?.innerText || messageContainer?.textContent || root.host?.innerText || document.body?.innerText || "").trim();
+      || (messageContainer?.innerText || messageContainer?.textContent || chatRoot.host?.innerText || document.body?.innerText || "").trim();
     const placeholder = input?.getAttribute("placeholder")
       || input?.getAttribute("data-placeholder")
       || input?.getAttribute("aria-label")
@@ -702,12 +721,14 @@ export async function readFutexConversation(session) {
         && sendButton.getAttribute("aria-disabled") !== "true"),
       chatBotCount: messages.filter((item) => item.role === "assistant").length,
     };
-  }).then((chat) => {
-    const transcript = chat.chatTranscript || chat.chatMessages.map((item) => item.text).join("\n");
-    const result = extractResult(transcript);
-    const { result: _ignored, ...conversation } = chat;
-    return result ? { ...conversation, result } : conversation;
   });
+
+  // O innerText do body não inclui o texto de todos os Shadow DOMs; usa a
+  // leitura visual como complemento, sem exigir que já exista um campo de texto.
+  const shadowText = await visibleText(scope).catch(() => "");
+  const transcript = [chat.chatTranscript, shadowText].filter(Boolean).join("\n");
+  const result = extractResult(transcript);
+  return result ? { ...chat, chatTranscript: transcript, result } : { ...chat, chatTranscript: transcript };
 }
 
 async function waitForFutexBotReply(session, previousBotCount, timeout = 45_000) {

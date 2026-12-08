@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isFutexChatReady } from "./futex-automation.js";
+import { isCloudflareChallengeText, isFutexChatReady } from "./futex-automation.js";
 
 test("não considera a saudação nem o indicador de áudio como atendimento pronto", () => {
   assert.equal(isFutexChatReady({
@@ -56,4 +56,14 @@ test("reconhece a pergunta do nome pelo texto visível mesmo sem nós de mensage
     chatInputEnabled: false,
     chatCanSend: false,
   }), true);
+});
+
+
+test("detecta o desafio humano do Cloudflare antes da validação", () => {
+  assert.equal(isCloudflareChallengeText("VERIFICAÇÃO DE SEGURANÇA"), true);
+  assert.equal(isCloudflareChallengeText("Please verify you are human"), true);
+});
+
+test("não mantém o desafio ativo depois que a FUTEX mostra Verificado", () => {
+  assert.equal(isCloudflareChallengeText("VERIFICAÇÃO DE SEGURANÇA\nVerificado ✓"), false);
 });

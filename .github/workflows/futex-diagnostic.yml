@@ -76,7 +76,19 @@ jobs:
             viewport: { width: 1365, height: 900 },
           });
           const page = await context.newPage();
-          const events = { pageErrors: [], consoleErrors: [], failedRequests: [], badResponses: [], widgetResponses: [], directWidgetFetch: null };
+          const events = { pageErrors: [], consoleErrors: [], failedRequests: [], badResponses: [], widgetResponses: [], directWidgetFetch: null, widgetFirstHop: null, widgetProxy: null };
+          await page.route("https://chatx.site/widget.js", async (route) => {
+            try {
+              const upstream = await route.fetch({ timeout: 15_000 });
+              const headers = upstream.headers();
+              events.widgetProxy = { status: upstream.status(), headers: { ...headers } };
+              delete headers["cross-origin-resource-policy"];
+              await route.fulfill({ response: upstream, headers });
+            } catch (error) {
+              events.widgetProxy = { error: String(error) };
+              await route.continue().catch(() => undefined);
+            }
+          });
 
           page.on("pageerror", (error) => events.pageErrors.push(error.message.slice(0, 500)));
           page.on("console", (message) => {
@@ -189,12 +201,18 @@ jobs:
             await page.goto(process.env.FUTEX_URL, { waitUntil: "domcontentloaded", timeout: 35_000 });
             const html = await page.content().catch(() => "");
             const scriptUrls = await page.locator("script[src]").evaluateAll((nodes) => nodes.map((node) => node.src).slice(0, 40)).catch(() => []);
-            const directWidget = await page.request.get("https://chatx.site/widget.js", { timeout: 15_000 }).catch((error) => ({ status: () => 0, allHeaders: async () => ({}), text: async () => String(error) }));
-            events.directWidgetFetch = {
+            const directWidgetFirstHop = await fetch("https://chatx.site/widget.js", { redirect: "manual", signal: AbortSignal.timeout(15_000) }).catch(() => null);
+            events.widgetFirstHop = directWidgetFirstHop ? {
+              status: directWidgetFirstHop.status,
+              headers: Object.fromEntries(directWidgetFirstHop.headers.entries()),
+              bodyStart: (await directWidgetFirstHop.text().catch(() => "")).slice(0, 500),
+            } : { error: "Direct first-hop fetch failed" };
+            const directWidget = await page.request.get("https://chatx.site/widget.js", { timeout: 15_000 }).catch(() => null);
+            events.directWidgetFetch = directWidget ? {
               status: directWidget.status(),
-              headers: await directWidget.headers().catch(() => ({})),
+              headers: directWidget.headers(),
               bodyStart: (await directWidget.text().catch(() => "")).slice(0, 1200),
-            };
+            } : { error: "Playwright API request failed" };
             for (const delay of [0, 4, 10, 20]) {
               if (delay) await page.waitForTimeout(delay * 1000);
               const frames = [];

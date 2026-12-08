@@ -1442,12 +1442,15 @@ function App() {
   }
 
   useEffect(() => {
-    const captchaPending = flowRequest?.status === "needs_human" && flowRequest.captchaRequired === true;
+    const cloudflarePending = flowRequest?.status === "needs_human" && (
+      flowRequest.captchaRequired === true
+      || /cloudflare|verifica[cç][aã]o humana/i.test(flowRequest.message || "")
+    );
     const normalPending = ["queued", "running", "awaiting_app"].includes(flowRequest?.status || "");
-    if (!API_BASE_URL || !flowRequest || !["waiting", "install"].includes(flowStage) || (!normalPending && !captchaPending)) return;
+    if (!API_BASE_URL || !flowRequest || !["waiting", "install"].includes(flowStage) || (!normalPending && !cloudflarePending)) return;
     const interval = window.setInterval(() => { void refreshFlowRequest(true); }, 5_000);
     return () => window.clearInterval(interval);
-  }, [flowRequest?.id, flowRequest?.status, flowRequest?.captchaRequired, flowStage]);
+  }, [flowRequest?.id, flowRequest?.status, flowRequest?.captchaRequired, flowRequest?.message, flowStage]);
 
   async function copyValue(label: string, value?: string) {
     if (!value) return;
@@ -2083,7 +2086,7 @@ function App() {
                       <>
                         <div className="flow-state-heading"><span className="step-number">04</span><div><h3>Solicitação em andamento</h3><p>Os dados foram enviados ao serviço de automação.</p></div><StatusPill status={flowRequest.status} /></div>
                         <div className="waiting-state"><span className="waiting-state-icon"><LoaderCircle size={25} className="spin" /></span><strong>{flowRequest.status === "needs_human" ? "Ação manual necessária" : flowRequest.status === "failed" ? "Não foi possível concluir" : "Aguardando resposta da FUTEX"}</strong><p>{flowRequest.message || "Quando a FUTEX indicar o aplicativo ou retornar os dados do teste, eles aparecerão aqui."}</p>{flowRequest.device === "Computador" && flowRequest.status === "needs_human" && <p className="detail-message">Sem um endereço de portal ou credenciais válidas, ainda não há como entrar no IPTV pelo PC.</p>}</div>
-                        {flowRequest.captchaRequired && <div className="cloudflare-panel">
+                        {(flowRequest.captchaRequired || /cloudflare|verifica[cç][aã]o humana/i.test(flowRequest.message || "")) && <div className="cloudflare-panel">
                           <div className="cloudflare-panel-heading"><ShieldCheck size={18} /><div><strong>Verificação humana do Cloudflare</strong><p>A FUTEX pediu uma confirmação de segurança. Toque no desafio abaixo para validar nesta mesma sessão.</p></div></div>
                           {flowRequest.captchaView?.image
                             ? <img className="cloudflare-browser-view" src={flowRequest.captchaView.image} alt="Tela de verificação da FUTEX. Toque no desafio para continuar." onClick={(event) => void clickCloudflareChallenge(event)} />

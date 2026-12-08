@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ChangeEvent, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type ChangeEvent, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent } from "react";
 import {
   Activity,
   ArrowRight,
@@ -215,6 +215,8 @@ type TestRequest = {
   appInstalled?: boolean;
   chatOptions?: string[];
   message?: string;
+  captchaRequired?: boolean;
+  captchaView?: { image: string; width: number; height: number };
 };
 
 const DEVICE_OPTIONS = [
@@ -1394,6 +1396,27 @@ function App() {
     }
   }
 
+  async function clickCloudflareChallenge(event: ReactMouseEvent<HTMLImageElement>) {
+    if (!API_BASE_URL || !flowRequest?.captchaRequired || !flowRequest.captchaView) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const x = Math.round(((event.clientX - rect.left) / rect.width) * flowRequest.captchaView.width);
+    const y = Math.round(((event.clientY - rect.top) / rect.height) * flowRequest.captchaView.height);
+
+    try {
+      const response = await apiRequest("/api/test-requests/" + encodeURIComponent(flowRequest.id) + "/captcha-action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ x, y }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || "Não foi possível enviar o toque para a verificação.");
+      setToast("Toque enviado. Aguarde a confirmação do Cloudflare.");
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Falha ao interagir com a verificação.");
+    }
+  }
+
   async function refreshFlowRequest(silent = false) {
     if (!API_BASE_URL || !flowRequest) {
       setToast("A atualização ficará disponível quando a automação estiver conectada.");
@@ -1419,10 +1442,12 @@ function App() {
   }
 
   useEffect(() => {
-    if (!API_BASE_URL || !flowRequest || !["waiting", "install"].includes(flowStage) || !["queued", "running", "awaiting_app"].includes(flowRequest.status)) return;
+    const captchaPending = flowRequest?.status === "needs_human" && flowRequest.captchaRequired === true;
+    const normalPending = ["queued", "running", "awaiting_app"].includes(flowRequest?.status || "");
+    if (!API_BASE_URL || !flowRequest || !["waiting", "install"].includes(flowStage) || (!normalPending && !captchaPending)) return;
     const interval = window.setInterval(() => { void refreshFlowRequest(true); }, 5_000);
     return () => window.clearInterval(interval);
-  }, [flowRequest?.id, flowRequest?.status, flowStage]);
+  }, [flowRequest?.id, flowRequest?.status, flowRequest?.captchaRequired, flowStage]);
 
   async function copyValue(label: string, value?: string) {
     if (!value) return;
@@ -2058,6 +2083,14 @@ function App() {
                       <>
                         <div className="flow-state-heading"><span className="step-number">04</span><div><h3>Solicitação em andamento</h3><p>Os dados foram enviados ao serviço de automação.</p></div><StatusPill status={flowRequest.status} /></div>
                         <div className="waiting-state"><span className="waiting-state-icon"><LoaderCircle size={25} className="spin" /></span><strong>{flowRequest.status === "needs_human" ? "Ação manual necessária" : flowRequest.status === "failed" ? "Não foi possível concluir" : "Aguardando resposta da FUTEX"}</strong><p>{flowRequest.message || "Quando a FUTEX indicar o aplicativo ou retornar os dados do teste, eles aparecerão aqui."}</p>{flowRequest.device === "Computador" && flowRequest.status === "needs_human" && <p className="detail-message">Sem um endereço de portal ou credenciais válidas, ainda não há como entrar no IPTV pelo PC.</p>}</div>
+                        {flowRequest.captchaRequired && <div className="cloudflare-panel">
+                          <div className="cloudflare-panel-heading"><ShieldCheck size={18} /><div><strong>Verificação humana do Cloudflare</strong><p>A FUTEX pediu uma confirmação de segurança. Toque no desafio abaixo para validar nesta mesma sessão.</p></div></div>
+                          {flowRequest.captchaView?.image
+                            ? <img className="cloudflare-browser-view" src={flowRequest.captchaView.image} alt="Tela de verificação da FUTEX. Toque no desafio para continuar." onClick={(event) => void clickCloudflareChallenge(event)} />
+                            : <div className="cloudflare-loading"><LoaderCircle size={18} className="spin" /> Preparando a tela de verificação...</div>}
+                          <p className="cloudflare-hint">A confirmação será enviada ao navegador que já está conectado à FUTEX. Não feche esta solicitação.</p>
+                          <button className="secondary-button" type="button" onClick={() => void refreshFlowRequest(true)} disabled={refreshingFlow}>{refreshingFlow ? <LoaderCircle size={14} className="spin" /> : <RefreshCw size={14} />} Atualizar verificação</button>
+                        </div>}
                         {flowRequest.chatOptions && flowRequest.chatOptions.length > 0 && <div className="flow-question"><strong>Escolha uma opção para continuar</strong><p>Estas são as opções que a própria FUTEX apresentou para este aparelho.</p><div className="choice-chips">{flowRequest.chatOptions.map((option) => <button type="button" className="choice-chip" key={option} disabled={Boolean(selectingFutexOption) || flowRequest.status === "running"} onClick={() => void chooseFutexOption(option)}>{selectingFutexOption === option ? <LoaderCircle size={13} className="spin" /> : null}{option}</button>)}</div></div>}
                         <div className="flow-wait-actions"><button className="secondary-button" type="button" onClick={() => void refreshFlowRequest()} disabled={refreshingFlow}>{refreshingFlow ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />} Atualizar status</button><button className="back-button" type="button" onClick={() => { setFlowStage("form"); setFlowRequest(null); }}>Voltar ao formulário</button></div>
                       </>

@@ -49,7 +49,7 @@ jobs:
             viewport: { width: 1365, height: 900 },
           });
           const page = await context.newPage();
-          const events = { pageErrors: [], consoleErrors: [], failedRequests: [], badResponses: [] };
+          const events = { pageErrors: [], consoleErrors: [], failedRequests: [], badResponses: [], widgetResponses: [], directWidgetFetch: null };
 
           page.on("pageerror", (error) => events.pageErrors.push(error.message.slice(0, 500)));
           page.on("console", (message) => {
@@ -57,23 +57,31 @@ jobs:
           });
           page.on("requestfailed", (request) => {
             let pathname = "";
-            try { pathname = new URL(request.url()).pathname; } catch {}
+            let host = "";
+            try { const url = new URL(request.url()); pathname = url.pathname; host = url.host; } catch {}
             events.failedRequests.push({
               method: request.method(),
-              host: (() => { try { return new URL(request.url()).host; } catch { return ""; } })(),
+              host,
               pathname,
+              url: request.url().slice(0, 800),
+              resourceType: request.resourceType(),
               error: request.failure()?.errorText || "",
             });
           });
-          page.on("response", (response) => {
-            if (response.status() < 400) return;
+          page.on("response", async (response) => {
+            let host = "";
             let pathname = "";
-            try { pathname = new URL(response.url()).pathname; } catch {}
-            events.badResponses.push({
-              status: response.status(),
-              host: (() => { try { return new URL(response.url()).host; } catch { return ""; } })(),
-              pathname,
-            });
+            try { const url = new URL(response.url()); host = url.host; pathname = url.pathname; } catch {}
+            if (response.status() >= 400) {
+              events.badResponses.push({ status: response.status(), host, pathname });
+            }
+            if (host === "chatx.site") {
+              events.widgetResponses.push({
+                status: response.status(),
+                url: response.url().slice(0, 800),
+                headers: await response.allHeaders().catch(() => ({})),
+              });
+            }
           });
 
           const inspectFrame = async (frame) => frame.locator("body").evaluate((body) => {
@@ -152,6 +160,14 @@ jobs:
           const snapshots = [];
           try {
             await page.goto(process.env.FUTEX_URL, { waitUntil: "domcontentloaded", timeout: 35_000 });
+            const html = await page.content().catch(() => "");
+            const scriptUrls = await page.locator("script[src]").evaluateAll((nodes) => nodes.map((node) => node.src).slice(0, 40)).catch(() => []);
+            const directWidget = await page.request.get("https://chatx.site/widget.js", { timeout: 15_000 }).catch((error) => ({ status: () => 0, allHeaders: async () => ({}), text: async () => String(error) }));
+            events.directWidgetFetch = {
+              status: directWidget.status(),
+              headers: await directWidget.allHeaders().catch(() => ({})),
+              bodyStart: (await directWidget.text().catch(() => "")).slice(0, 1200),
+            };
             for (const delay of [0, 4, 10, 20]) {
               if (delay) await page.waitForTimeout(delay * 1000);
               const frames = [];
@@ -174,7 +190,7 @@ jobs:
               });
             }
             await page.screenshot({ path: "./futex-diagnostic.png", fullPage: true }).catch(() => undefined);
-            const report = { status: "completed", checkedAt: new Date().toISOString(), snapshots, events };
+            const report = { status: "completed", checkedAt: new Date().toISOString(), documentHtmlStart: html.slice(0, 12000), scriptUrls, snapshots, events };
             await fs.writeFile("./futex-diagnostic-report.json", JSON.stringify(report, null, 2), "utf8");
             console.log("FUTEX_PAGE_DIAGNOSTIC=" + JSON.stringify(report));
           } catch (error) {

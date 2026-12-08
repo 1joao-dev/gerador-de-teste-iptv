@@ -667,14 +667,23 @@ app.get("/api/test-requests/:id", async (req, res) => {
 
   let captchaView;
   let captchaViewError;
-  if (job.captchaRequired === true && !session) {
+  const cloudflarePending = job.captchaRequired === true || (
+    job.status === "needs_human"
+    && /cloudflare|verifica[cç][aã]o humana/i.test(String(job.message || ""))
+  );
+  // Não dependa apenas da flag: mensagens explícitas de bloqueio também
+  // ativam a entrega da tela remota e a ação manual no painel.
+  if (cloudflarePending && job.captchaRequired !== true) {
+    job = updateJob(req.params.id, { captchaRequired: true }) || job;
+  }
+  if (cloudflarePending && !session) {
     job = updateJob(req.params.id, {
       status: "failed",
       captchaRequired: false,
       message: "A sessão do navegador foi reiniciada e a verificação do Cloudflare não pode ser recuperada. Gere um novo teste para iniciar outra sessão.",
     }) || job;
   }
-  if (session && job.captchaRequired === true && !busySessions.has(req.params.id)) {
+  if (session && cloudflarePending && !busySessions.has(req.params.id)) {
     const userInteractedWithCaptcha = session.captchaInteracted === true;
     const captchaPage = session.captchaPage && !session.captchaPage.isClosed()
       ? session.captchaPage
@@ -692,6 +701,11 @@ app.get("/api/test-requests/:id", async (req, res) => {
           width: viewport.width,
           height: viewport.height,
         };
+        console.info("FUTEX Cloudflare: tela de verificação capturada.", {
+          jobId: req.params.id,
+          challengeTab: Boolean(session.captchaPage && !session.captchaPage.isClosed()),
+          imageBytes: screenshot.length,
+        });
       } catch (error) {
         captchaViewError = error instanceof Error ? error.message : "Falha ao capturar a tela do Cloudflare.";
         console.warn("Não foi possível capturar a tela da verificação Cloudflare:", captchaViewError);

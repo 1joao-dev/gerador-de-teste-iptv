@@ -235,7 +235,23 @@ jobs:
               });
             }
             await page.screenshot({ path: "./futex-diagnostic.png", fullPage: true }).catch(() => undefined);
-            const report = { status: "completed", checkedAt: new Date().toISOString(), documentHtmlStart: html.slice(0, 12000), scriptUrls, snapshots, events };
+            let widgetChallengeProbe = { status: "not-run" };
+            const challengePage = await context.newPage();
+            try {
+              await challengePage.goto("https://chatx.site/widget/releases/1.3.8/widget.js", { waitUntil: "domcontentloaded", timeout: 35_000 });
+              await challengePage.waitForTimeout(5_000);
+              widgetChallengeProbe = {
+                url: challengePage.url(),
+                title: await challengePage.title(),
+                bodyText: (await challengePage.locator("body").innerText().catch(() => "")).slice(0, 5_000),
+                frames: challengePage.frames().map((frame) => ({ url: frame.url().slice(0, 500), name: frame.name() })).slice(0, 10),
+                screenshot: "./futex-widget-challenge.png",
+              };
+              await challengePage.screenshot({ path: "./futex-widget-challenge.png", fullPage: true }).catch(() => undefined);
+            } catch (error) {
+              widgetChallengeProbe = { error: String(error) };
+            }
+            const report = { status: "completed", checkedAt: new Date().toISOString(), documentHtmlStart: html.slice(0, 12000), scriptUrls, snapshots, events, widgetChallengeProbe };
             await fs.writeFile("./futex-diagnostic-report.json", JSON.stringify(report, null, 2), "utf8");
             console.log("FUTEX_PAGE_DIAGNOSTIC=" + JSON.stringify(report));
           } catch (error) {
@@ -257,5 +273,6 @@ jobs:
           path: |
             worker/futex-diagnostic-report.json
             worker/futex-diagnostic.png
+            worker/futex-widget-challenge.png
           if-no-files-found: warn
           retention-days: 3

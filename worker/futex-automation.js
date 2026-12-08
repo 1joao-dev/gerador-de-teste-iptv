@@ -79,10 +79,22 @@ async function visibleText(scope) {
 }
 
 async function findChatScope(page) {
+  const chatSurface = [
+    ".messages",
+    '[role="log"]',
+    '[aria-live="polite"]',
+    '[aria-live="assertive"]',
+    ".messages .options",
+    ".messages .cta",
+  ].join(", ");
+
   for (let attempt = 0; attempt < 15; attempt += 1) {
     for (const frame of page.frames()) {
       const input = frame.locator(CHAT_INPUT).filter({ visible: true }).last();
       if (await input.isVisible().catch(() => false)) return frame;
+
+      const surface = frame.locator(chatSurface).filter({ visible: true }).first();
+      if (await surface.isVisible().catch(() => false)) return frame;
     }
     await page.waitForTimeout(1_000);
   }
@@ -562,10 +574,11 @@ export async function startFutexManualSession() {
   try {
     await page.goto(FUTEX_URL, { waitUntil: "domcontentloaded", timeout: 35_000 });
     const scope = await findChatScope(page);
-    const input = scope.locator(CHAT_INPUT).filter({ visible: true }).last();
-    await input.waitFor({ state: "visible", timeout: 30_000 });
     session.scope = scope;
-    await waitForInitialChat(session, 20_000);
+
+    // Não exigir o campo de mensagem antes de ler o primeiro estado do chat:
+    // a FUTEX pode começar com uma saudação ou opções clicáveis.
+    await waitForInitialChat(session, 35_000);
     await page.waitForTimeout(500);
     const chat = await readFutexConversation(session);
     const { result: parsedResult, ...conversation } = chat;

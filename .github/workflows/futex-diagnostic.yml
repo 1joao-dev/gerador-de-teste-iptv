@@ -30,9 +30,36 @@ jobs:
         working-directory: worker
         run: npm install --no-audit --no-fund
 
+      - name: Inspect FUTEX and widget HTTP headers
+        run: |
+          node --input-type=module <<'NODE'
+          const inspect = async (url) => {
+            try {
+              const response = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(20000) });
+              const body = await response.text();
+              return {
+                url,
+                status: response.status,
+                finalUrl: response.url,
+                headers: Object.fromEntries(response.headers.entries()),
+                bodyLength: body.length,
+                bodyStart: body.slice(0, 1800),
+                chatxReferences: [...body.matchAll(/https?:[^"'\\s<>]*chatx[^"'\\s<>]*/gi)].map((match) => match[0]).slice(0, 10),
+              };
+            } catch (error) {
+              return { url, error: String(error) };
+            }
+          };
+          const result = {
+            futex: await inspect("https://futex.com.br/teste/"),
+            widget: await inspect("https://chatx.site/widget.js"),
+          };
+          console.log("FUTEX_HTTP_DIAGNOSTIC=" + JSON.stringify(result));
+          NODE
+
       - name: Install Chromium
         working-directory: worker
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install chromium
 
       - name: Inspect FUTEX initial page without submitting customer data
         working-directory: worker

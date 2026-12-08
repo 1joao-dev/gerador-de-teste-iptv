@@ -1061,6 +1061,7 @@ export async function isCloudflareChallenge(session) {
   if (!session?.page || session.closed) return false;
   const page = session.page;
   const text = await visibleText(page).catch(() => "");
+  if (/verificado\s*[✓✔]?/i.test(text)) return false;
   if (isCloudflareChallengeText(text)) return true;
 
   const tokenPresent = await page.locator('input[name="cf-turnstile-response"]')

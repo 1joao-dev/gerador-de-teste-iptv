@@ -402,6 +402,11 @@ function hasTestResult(request: TestRequest): boolean {
 }
 
 function normalizeTestRequest(request: TestRequest): TestRequest {
+  const cloudflarePending = request.status === "needs_human"
+    && /cloudflare|verifica[cç][aã]o humana/i.test(String(request.message || ""));
+  if (cloudflarePending && request.captchaRequired !== true) {
+    request = { ...request, captchaRequired: true };
+  }
   if (request.status !== "completed" || hasTestResult(request)) return request;
   return {
     ...request,
@@ -1398,7 +1403,9 @@ function App() {
   }
 
   async function clickCloudflareChallenge(event: ReactMouseEvent<HTMLImageElement>) {
-    if (!API_BASE_URL || !flowRequest?.captchaRequired || !flowRequest.captchaView) return;
+    const cloudflarePending = flowRequest?.status === "needs_human"
+      && /cloudflare|verifica[cç][aã]o humana/i.test(String(flowRequest.message || ""));
+    if (!API_BASE_URL || !(flowRequest?.captchaRequired || cloudflarePending) || !flowRequest.captchaView) return;
     const rect = event.currentTarget.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const x = Math.round(((event.clientX - rect.left) / rect.width) * flowRequest.captchaView.width);

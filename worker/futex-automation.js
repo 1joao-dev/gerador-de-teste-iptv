@@ -43,6 +43,17 @@ async function visibleText(scope) {
     const visit = (root) => {
       for (const host of Array.from(root.querySelectorAll("*"))) {
         if (!host.shadowRoot) continue;
+        const shadowElements = host.shadowRoot.querySelectorAll(
+          ".messages .msg, .messages .system, .messages .options .chip, .messages .cta, p, li, button, [role='log'], [role='option'], [aria-live], [data-message]",
+        );
+        for (const element of shadowElements) {
+          const rect = element.getBoundingClientRect();
+          const style = window.getComputedStyle(element);
+          if (rect.width <= 0 || rect.height <= 0 || style.visibility === "hidden" || style.display === "none") continue;
+          if (element.getAttribute("aria-hidden") === "true" || element.querySelector(".voice, .gravando")) continue;
+          const text = (element.innerText || element.textContent || "").trim();
+          if (text && text.length <= 3_000) parts.push(text);
+        }
         const messages = host.shadowRoot.querySelectorAll(
           ".messages .msg, .messages .system, .messages .options .chip, .messages .cta",
         );
@@ -537,7 +548,7 @@ export async function startFutexManualSession() {
   try {
     await page.goto(FUTEX_URL, { waitUntil: "domcontentloaded", timeout: 35_000 });
     const scope = await findChatScope(page);
-    const input = scope.locator(CHAT_INPUT).last();
+    const input = scope.locator(CHAT_INPUT).filter({ visible: true }).last();
     await input.waitFor({ state: "visible", timeout: 30_000 });
     session.scope = scope;
     await waitForInitialChat(session, 20_000);
@@ -776,7 +787,7 @@ export async function sendFutexChatMessage(session, message) {
   const text = String(message || "").trim();
   if (!text || text.length > 1_000) throw new Error("Digite uma mensagem de até 1.000 caracteres.");
   const scope = session.scope || session.page;
-  const input = scope.locator(CHAT_INPUT).last();
+  const input = scope.locator(CHAT_INPUT).filter({ visible: true }).last();
   const before = await readFutexConversation(session);
   const previousBotCount = before.chatBotCount;
   await input.fill(text);

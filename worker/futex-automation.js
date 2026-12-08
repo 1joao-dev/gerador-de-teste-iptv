@@ -712,7 +712,7 @@ async function waitForFutexBotReply(session, previousBotCount, timeout = 45_000)
       || root.querySelector?.('[role="log"]')
       || root.querySelector?.('[aria-live="polite"]')
       || root.querySelector?.('[aria-live="assertive"]')
-      || root.host
+      || root
       || body;
     const readText = () => String(container.innerText || container.textContent || "").trim();
     const countBotMessages = () => Array.from(root.querySelectorAll?.(

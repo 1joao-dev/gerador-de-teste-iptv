@@ -16,8 +16,14 @@ const CHAT_INPUT = [
   'textarea[placeholder*="mensagem" i]',
   'input[placeholder*="digite" i]',
   'textarea[placeholder*="digite" i]',
+  'input[placeholder*="resposta" i]',
+  'textarea[placeholder*="resposta" i]',
+  'input[aria-label*="mensagem" i]',
+  'textarea[aria-label*="resposta" i]',
   'textarea',
+  '[role="textbox"]',
   '[contenteditable="true"][data-placeholder*="mensagem" i]',
+  '[contenteditable="true"][data-placeholder*="resposta" i]',
   '[contenteditable="true"]',
 ].join(", ");
 
@@ -70,6 +76,8 @@ async function findChatScope(page) {
     for (const frame of page.frames()) {
       const input = frame.locator(CHAT_INPUT).last();
       if (await input.isVisible().catch(() => false)) return frame;
+      const messages = frame.locator(".messages").last();
+      if (await messages.isVisible().catch(() => false)) return frame;
     }
     await page.waitForTimeout(1_000);
   }
@@ -255,8 +263,10 @@ async function sendChatMessage(scope, message) {
         return undefined;
       };
       const root = findChatRoot(document);
-      const field = root?.querySelector('textarea[aria-label="Mensagem"], textarea');
-      return Boolean(field && !field.disabled);
+      const field = root?.querySelector(
+        'input[aria-label="Mensagem"], textarea[aria-label="Mensagem"], input[placeholder*="mensagem" i], textarea[placeholder*="mensagem" i], input[placeholder*="digite" i], textarea[placeholder*="digite" i], input[placeholder*="resposta" i], textarea[placeholder*="resposta" i], input[aria-label*="mensagem" i], textarea[aria-label*="resposta" i], textarea, [role="textbox"], [contenteditable="true"]',
+      );
+      return Boolean(field && !field.disabled && field.getAttribute("aria-disabled") !== "true" && field.getAttribute("contenteditable") !== "false");
     }, null, { timeout: 15_000 });
   }
   await input.fill(message);
@@ -388,22 +398,20 @@ export async function inspectFutexPage() {
 
   try {
     await page.goto(FUTEX_URL, { waitUntil: "domcontentloaded", timeout: 35_000 });
-    const diagnosticSession = { page, scope: page, closed: false };
-    await waitForInitialChat(diagnosticSession, 20_000);
-    await page.waitForTimeout(1_000);
-
-    const diagnosticChat = await readFutexConversation(diagnosticSession);
-    const namePrompt = /como posso.{0,30}chamar|qual(?: é)? o? seu nome|digite\s+(?:seu\s+)?nome/i;
-    if (!namePrompt.test(diagnosticChat.chatTranscript || "")) {
-      const startOption = diagnosticChat.chatOptions.find((option) =>
-        /^(?:fazer|iniciar|gerar)\s+(?:o\s+)?teste(?:\s+gr[aá]tis)?$|^teste\s+gr[aá]tis$|^iniciar atendimento$|^atendimento$/i.test(option),
-      );
-      if (startOption) {
-        const before = await readFutexConversation(diagnosticSession);
-        await clickChoice(page, startOption);
-        await waitForFutexBotReply(diagnosticSession, before.chatBotCount, 25_000);
-      }
-    }
+    const scope = await findChatScope(page);
+    const diagnosticSession = { page, scope, closed: false };
+    // Diagnóstico somente de leitura: não bloqueia a coleta se o campo ainda não
+    // apareceu e não clica em opções nem envia mensagens ao atendimento.
+    await page.waitForTimeout(6_000);
+    const diagnosticChat = await readFutexConversation(diagnosticSession).catch(() => ({
+      chatMessages: [],
+      chatTranscript: "",
+      chatOptions: [],
+      chatInputPlaceholder: "",
+      chatInputEnabled: false,
+      chatCanSend: false,
+      chatBotCount: 0,
+    }));
 
     const frames = await Promise.all(page.frames().slice(0, 8).map(async (frame) => {
       const [text, controls, dom] = await Promise.all([
@@ -532,7 +540,7 @@ export async function startFutexManualSession() {
   try {
     await page.goto(FUTEX_URL, { waitUntil: "domcontentloaded", timeout: 35_000 });
     const scope = await findChatScope(page);
-    const input = scope.locator('textarea[aria-label="Mensagem"], textarea').last();
+    const input = scope.locator(CHAT_INPUT).filter({ visible: true }).last();
     await input.waitFor({ state: "visible", timeout: 30_000 });
     session.scope = scope;
     await waitForInitialChat(session, 20_000);
@@ -570,7 +578,9 @@ export async function readFutexConversation(session) {
       return undefined;
     };
     const root = findChatRoot(document) || document;
-    const input = root.querySelector('textarea[aria-label="Mensagem"], textarea');
+    const input = root.querySelector(
+      'input[aria-label="Mensagem"], textarea[aria-label="Mensagem"], input[placeholder*="mensagem" i], textarea[placeholder*="mensagem" i], input[placeholder*="digite" i], textarea[placeholder*="digite" i], input[placeholder*="resposta" i], textarea[placeholder*="resposta" i], input[aria-label*="mensagem" i], textarea[aria-label*="resposta" i], textarea, [role="textbox"], [contenteditable="true"]',
+    );
     const messageNodes = Array.from(root.querySelectorAll(".messages .msg, .messages .system"))
       .filter((item) => item.getAttribute("aria-hidden") !== "true" && !item.querySelector(".voice, .gravando"));
     const messages = messageNodes.map((item, index) => {
@@ -601,9 +611,23 @@ export async function readFutexConversation(session) {
       chatMessages: messages,
       chatTranscript: transcript,
       chatOptions: options,
-      chatInputPlaceholder: input?.getAttribute("placeholder") || "Digite sua resposta...",
-      chatInputEnabled: Boolean(input && !input.disabled),
-      chatCanSend: Boolean(input && !input.disabled && sendButton && !sendButton.disabled),
+      chatInputPlaceholder: input?.getAttribute("placeholder")
+        || input?.getAttribute("data-placeholder")
+        || input?.getAttribute("aria-label")
+        || "Digite sua resposta...",
+      chatInputEnabled: Boolean(
+        input
+        && !input.disabled
+        && input.getAttribute("aria-disabled") !== "true"
+        && input.getAttribute("contenteditable") !== "false",
+      ),
+      chatCanSend: Boolean(
+        input
+        && !input.disabled
+        && input.getAttribute("aria-disabled") !== "true"
+        && sendButton
+        && !sendButton.disabled,
+      ),
       chatBotCount: messages.filter((item) => item.role === "assistant").length,
     };
   }).then((chat) => {
@@ -678,7 +702,7 @@ export async function sendFutexChatMessage(session, message) {
   const text = String(message || "").trim();
   if (!text || text.length > 1_000) throw new Error("Digite uma mensagem de até 1.000 caracteres.");
   const scope = session.scope || session.page;
-  const input = scope.locator('textarea[aria-label="Mensagem"], textarea').last();
+  const input = scope.locator(CHAT_INPUT).filter({ visible: true }).last();
   const before = await readFutexConversation(session);
   const previousBotCount = before.chatBotCount;
   await input.fill(text);

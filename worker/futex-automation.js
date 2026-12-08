@@ -167,6 +167,9 @@ async function waitForInitialChat(session, timeout = 35_000) {
     const pageText = await visibleText(session.scope || session.page).catch(() => "");
     const mergedTranscript = [latest.chatTranscript, pageText].filter(Boolean).join("\n");
     const snapshot = { ...latest, chatTranscript: mergedTranscript };
+    if (await isCloudflareChallenge(session)) {
+      return { ...snapshot, captchaRequired: true };
+    }
     if (isFutexChatReady(snapshot)) return snapshot;
     await session.page.waitForTimeout(400).catch(() => undefined);
   }
@@ -889,7 +892,19 @@ export async function startFutexSession(payload, onProgress = () => {}) {
     // Aguarda o prompt real ou uma opção clicável, sem tentar opções inexistentes.
     let scope = await findChatScope(page);
     const initialSession = { page, scope, closed: false };
+    session.scope = scope;
     const initialChat = await waitForInitialChat(initialSession, 35_000);
+    if (initialChat.captchaRequired) {
+      reportProgress("Verificação humana do Cloudflare aguardando confirmação.");
+      return {
+        session,
+        result: {
+          status: "needs_human",
+          captchaRequired: true,
+          message: "A FUTEX solicitou a verificação humana do Cloudflare antes de liberar o atendimento. Conclua a confirmação no quadro exibido pelo IPTV Flow.",
+        },
+      };
+    }
     reportProgress("Atendimento FUTEX liberado. Enviando os dados informados.");
     const namePrompt = /como posso.{0,30}chamar|qual(?: é)? o? seu nome|qual é o seu nome|digite\s+(?:seu\s+)?nome/i;
     if (!namePrompt.test(initialChat.chatTranscript || "")) {
@@ -1053,17 +1068,15 @@ export async function startFutexSession(payload, onProgress = () => {}) {
 
 export function isCloudflareChallengeText(value = "") {
   const text = String(value || "");
-  if (/verificado\s*[✓✔]?/i.test(text)) return false;
-  return /verifica[cç][aã]o de seguran[cç]a|confirme.{0,40}(?:humano|verifica[cç][aã]o)|verify you are human|checking your browser|performing security verification/i.test(text);
+  const hasVerified = /verificado\s*[✓✔]?/i.test(text);
+  const challengePattern = /verifica[cç][aã]o de seguran[cç]a|confirme.{0,40}(?:humano|verifica[cç][aã]o)|verifique.{0,40}(?:humano|seguran[cç]a)|verify you are human|verifying you are human|checking your browser|checking if the site connection is secure|performing security verification|just a moment|attention required.{0,40}cloudflare|enable javascript and cookies to continue|sorry, you have been blocked|cloudflare ray id/i;
+  if (hasVerified && !/verify you are human|checking your browser|performing security verification/i.test(text)) return false;
+  return challengePattern.test(text);
 }
 
 export async function isCloudflareChallenge(session) {
   if (!session?.page || session.closed) return false;
   const page = session.page;
-  const text = await visibleText(page).catch(() => "");
-  if (/verificado\s*[✓✔]?/i.test(text)) return false;
-  if (isCloudflareChallengeText(text)) return true;
-
   const tokenPresent = await page.locator('input[name="cf-turnstile-response"]')
     .evaluateAll((items) => items.some((item) => String(item.value || "").trim().length > 0))
     .catch(() => false);
@@ -1073,13 +1086,18 @@ export async function isCloudflareChallenge(session) {
     /challenges\.cloudflare\.com/i.test(frame.url())
     && /turnstile|challenge-platform/i.test(frame.url()),
   );
-  if (challengeFrame) return true;
-
-  return await page.locator([
+  const challengeWidget = await page.locator([
     'iframe[src*="challenges.cloudflare.com"]',
     ".cf-turnstile",
     '[data-sitekey][data-callback]',
   ].join(", ")).count().then((count) => count > 0).catch(() => false);
+  if (challengeFrame || challengeWidget) return true;
+
+  const [title, text] = await Promise.all([
+    page.title().catch(() => ""),
+    visibleText(page).catch(() => ""),
+  ]);
+  return isCloudflareChallengeText(title + "\n" + text);
 }
 
 export async function resumeFutexAfterCloudflare(session) {

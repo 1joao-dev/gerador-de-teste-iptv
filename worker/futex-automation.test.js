@@ -62,6 +62,9 @@ test("reconhece a pergunta do nome pelo texto visível mesmo sem nós de mensage
 test("detecta o desafio humano do Cloudflare antes da validação", () => {
   assert.equal(isCloudflareChallengeText("VERIFICAÇÃO DE SEGURANÇA"), true);
   assert.equal(isCloudflareChallengeText("Please verify you are human"), true);
+  assert.equal(isCloudflareChallengeText("Just a moment... Checking your browser"), true);
+  assert.equal(isCloudflareChallengeText("Checking if the site connection is secure"), true);
+  assert.equal(isCloudflareChallengeText("Attention Required! Cloudflare Ray ID"), true);
 });
 
 test("não mantém o desafio ativo depois que a FUTEX mostra Verificado", () => {

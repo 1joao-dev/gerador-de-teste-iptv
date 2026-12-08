@@ -96,15 +96,18 @@ async function waitForText(scope, expression, timeout = 25_000) {
       const visit = (root) => {
         for (const host of Array.from(root.querySelectorAll("*"))) {
           if (!host.shadowRoot) continue;
-          const messages = host.shadowRoot.querySelectorAll(
-            ".messages .msg, .messages .system, .messages .options .chip, .messages .cta",
+          const visibleNodes = host.shadowRoot.querySelectorAll(
+            ".messages .msg, .messages .system, .messages .options .chip, .messages .cta, p, li, button, [role='log'], [role='option'], [aria-live], [data-message]",
           );
-          for (const message of messages) {
-            if (message.getAttribute("aria-hidden") === "true" || message.querySelector(".voice, .gravando")) continue;
-            const text = (message.querySelector(".body")?.innerText || message.innerText || message.textContent || "").trim();
-            if (text) parts.push(text);
+          for (const node of visibleNodes) {
+            const rect = node.getBoundingClientRect();
+            const style = window.getComputedStyle(node);
+            if (rect.width <= 0 || rect.height <= 0 || style.visibility === "hidden" || style.display === "none") continue;
+            if (node.getAttribute("aria-hidden") === "true" || node.querySelector(".voice, .gravando")) continue;
+            const text = (node.innerText || node.textContent || "").trim();
+            if (text && text.length <= 3_000) parts.push(text);
           }
-          const controls = host.shadowRoot.querySelectorAll("input, textarea, [contenteditable='true']");
+          const controls = host.shadowRoot.querySelectorAll("input, textarea, [contenteditable='true'], [role='textbox']");
           for (const control of controls) {
             const placeholder = control.getAttribute("placeholder")
               || control.getAttribute("data-placeholder")
@@ -227,7 +230,7 @@ async function clickChoiceAny(scope, labels) {
 }
 
 async function clickCurrentChoiceAny(scope, labels) {
-  const choices = scope.locator(".messages .options .chip, .messages .cta");
+  const choices = scope.locator(".messages .options .chip, .messages .cta, [role='option'], [data-option], .options .chip, .options button, [class*='options'] .chip, [class*='options'] button");
   const available = await choices.evaluateAll((elements) =>
     elements.map((element) => (element.innerText || element.textContent || "").trim()).filter(Boolean),
   ).catch(() => []);
@@ -261,18 +264,29 @@ async function sendChatMessage(scope, message) {
   await input.waitFor({ state: "visible", timeout: 15_000 });
   if (!await input.isEnabled().catch(() => false)) {
     await scope.waitForFunction(() => {
-      const findChatRoot = (root) => {
-        if (root.querySelector?.(".messages")) return root;
-        for (const host of Array.from(root.querySelectorAll("*"))) {
+      const inputSelector = [
+        'textarea[aria-label="Mensagem"]',
+        'textarea[placeholder*="mensagem" i]',
+        'input[aria-label*="mensagem" i]',
+        'input[placeholder*="mensagem" i]',
+        '[contenteditable="true"]',
+        '[role="textbox"]',
+        "textarea",
+      ].join(", ");
+      const findChatInput = (root) => {
+        const field = root.querySelector?.(inputSelector);
+        if (field) return field;
+        for (const host of Array.from(root.querySelectorAll?.("*") || [])) {
           if (!host.shadowRoot) continue;
-          const found = findChatRoot(host.shadowRoot);
+          const found = findChatInput(host.shadowRoot);
           if (found) return found;
         }
         return undefined;
       };
-      const root = findChatRoot(document);
-      const field = root?.querySelector('textarea[aria-label="Mensagem"], textarea');
-      return Boolean(field && !field.disabled);
+      const field = findChatInput(document);
+      return Boolean(field && !field.disabled
+        && field.getAttribute("aria-disabled") !== "true"
+        && !field.readOnly);
     }, null, { timeout: 15_000 });
   }
   await input.fill(message);

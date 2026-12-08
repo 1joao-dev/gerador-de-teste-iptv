@@ -873,18 +873,21 @@ async function runFutexAutomation(session, payload, reportProgress) {
 
   // O widget da FUTEX é servido por chatx.site. Quando o Cloudflare desafia
   // esse recurso, a resposta 403 vem como HTML e o script não chega a iniciar.
-  // Abrimos a URL do recurso como página principal para que a pessoa possa
-  // concluir a verificação humana na mesma sessão e preservar o cookie.
+  // Abra o desafio em uma aba separada do mesmo contexto para capturar o Turnstile
+  // sem perder a página original da FUTEX que será retomada após a validação.
   if (session.widgetChallengeUrl) {
     const challengeUrl = session.widgetChallengeUrl;
-    await page.goto(challengeUrl, { waitUntil: "domcontentloaded", timeout: 35_000 });
-    await page.waitForTimeout(1_000);
+    const captchaPage = await session.context.newPage();
+    captchaPage.setDefaultTimeout(12_000);
+    session.captchaPage = captchaPage;
+    await captchaPage.goto(challengeUrl, { waitUntil: "domcontentloaded", timeout: 35_000 });
+    await captchaPage.waitForTimeout(3_000);
     return {
       session,
       result: {
         status: "needs_human",
         captchaRequired: true,
-        message: "O Cloudflare bloqueou o arquivo do chat da FUTEX. Conclua a verificação humana exibida abaixo para continuar.",
+        message: "O Cloudflare bloqueou o arquivo de chat da FUTEX. Conclua a verificação humana exibida abaixo para continuar.",
       },
     };
   }
@@ -1078,6 +1081,7 @@ export async function startFutexSession(payload, onProgress = () => {}) {
     closed: false,
     payload,
     widgetChallengeUrl: null,
+    captchaPage: null,
     captchaInteracted: false,
     reportProgress: null,
   };
@@ -1139,7 +1143,10 @@ export function isCloudflareChallengeText(value = "") {
 
 export async function isCloudflareChallenge(session) {
   if (!session?.page || session.closed) return false;
-  const page = session.page;
+  const captchaPage = session.captchaPage && !session.captchaPage.isClosed()
+    ? session.captchaPage
+    : null;
+  const page = captchaPage || session.page;
   const tokenPresent = await page.locator('input[name="cf-turnstile-response"]')
     .evaluateAll((items) => items.some((item) => String(item.value || "").trim().length > 0))
     .catch(() => false);
@@ -1178,6 +1185,14 @@ export async function resumeFutexAfterCloudflare(session) {
       };
     }
     session.widgetChallengeUrl = null;
+    if (session.captchaPage && !session.captchaPage.isClosed()) {
+      await session.captchaPage.close().catch(() => undefined);
+    }
+    session.captchaPage = null;
+    // A validação ocorreu no mesmo BrowserContext. Recarrega a FUTEX para que
+    // o script do chat tente novamente com o cookie recém-gerado.
+    await session.page.reload({ waitUntil: "domcontentloaded", timeout: 35_000 });
+    await session.page.waitForTimeout(2_000);
     session.scope = session.page;
     const resumed = await runFutexAutomation(session, session.payload, session.reportProgress || (() => {}));
     return resumed.result;

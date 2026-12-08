@@ -81,7 +81,7 @@ async function visibleText(scope) {
 async function findChatScope(page) {
   for (let attempt = 0; attempt < 15; attempt += 1) {
     for (const frame of page.frames()) {
-      const input = frame.locator(CHAT_INPUT).last();
+      const input = frame.locator(CHAT_INPUT).filter({ visible: true }).last();
       if (await input.isVisible().catch(() => false)) return frame;
     }
     await page.waitForTimeout(1_000);

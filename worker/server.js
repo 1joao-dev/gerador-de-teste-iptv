@@ -666,16 +666,26 @@ app.get("/api/test-requests/:id", async (req, res) => {
   }
 
   let captchaView;
+  if (job.captchaRequired === true && !session) {
+    job = updateJob(req.params.id, {
+      status: "failed",
+      captchaRequired: false,
+      message: "A sessão do navegador foi reiniciada e a verificação do Cloudflare não pode ser recuperada. Gere um novo teste para iniciar outra sessão.",
+    }) || job;
+  }
   if (session && job.captchaRequired === true && !busySessions.has(req.params.id)) {
     const userInteractedWithCaptcha = session.captchaInteracted === true;
+    const captchaPage = session.captchaPage && !session.captchaPage.isClosed()
+      ? session.captchaPage
+      : session.page;
     const challengeActive = await isCloudflareChallenge(session).catch(() => true);
 
-    // Entrega a tela remota desde o primeiro retorno. O detector não pode
-    // retomar a FUTEX antes de o usuário conseguir ver e tocar no desafio.
+    // Captura a aba dedicada do chatx.site; a página da FUTEX pode ficar vazia
+    // quando o arquivo do widget recebe HTTP 403 do Cloudflare.
     if (!userInteractedWithCaptcha || challengeActive) {
       try {
-        const viewport = session.page.viewportSize() || { width: 1365, height: 900 };
-        const screenshot = await session.page.screenshot({ type: "jpeg", quality: 62, timeout: 15_000 });
+        const viewport = captchaPage.viewportSize() || { width: 1365, height: 900 };
+        const screenshot = await captchaPage.screenshot({ type: "jpeg", quality: 72, timeout: 20_000 });
         captchaView = {
           image: "data:image/jpeg;base64," + screenshot.toString("base64"),
           width: viewport.width,
@@ -748,7 +758,10 @@ app.post("/api/test-requests/:id/captcha-action", async (req, res) => {
   }
 
   try {
-    await session.page.mouse.click(x, y, { delay: 80 });
+    const captchaPage = session.captchaPage && !session.captchaPage.isClosed()
+      ? session.captchaPage
+      : session.page;
+    await captchaPage.mouse.click(x, y, { delay: 80 });
     session.captchaInteracted = true;
     session.startedAt = Date.now();
     return res.status(202).json(safeJob(job));

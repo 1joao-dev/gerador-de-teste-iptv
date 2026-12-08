@@ -35,3 +35,25 @@ test("considera pronto quando há opções clicáveis", () => {
     chatCanSend: false,
   }), true);
 });
+
+test("considera pronto quando o campo editável do chat é liberado sem mensagem reconhecida", () => {
+  assert.equal(isFutexChatReady({
+    chatMessages: [],
+    chatTranscript: "",
+    chatOptions: [],
+    chatInputPlaceholder: "Digite sua mensagem...",
+    chatInputEnabled: true,
+    chatCanSend: true,
+  }), true);
+});
+
+test("reconhece a pergunta do nome pelo texto visível mesmo sem nós de mensagem", () => {
+  assert.equal(isFutexChatReady({
+    chatMessages: [],
+    chatTranscript: "Para começar, como posso te chamar?",
+    chatOptions: [],
+    chatInputPlaceholder: "Escolha uma opção",
+    chatInputEnabled: false,
+    chatCanSend: false,
+  }), true);
+});

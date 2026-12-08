@@ -865,28 +865,29 @@ export async function chooseFutexOptionAndInterpret(session, option) {
   return interpretFutexStep(session);
 }
 
-export async function startFutexSession(payload, onProgress = () => {}) {
-  const browser = await getBrowser();
-  const context = await browser.newContext({
-    locale: "pt-BR",
-    viewport: { width: 1365, height: 900 },
-  });
-  const page = await context.newPage();
-  page.setDefaultTimeout(12_000);
+async function runFutexAutomation(session, payload, reportProgress) {
+  const { page } = session;
+  reportProgress("Conectando ao atendimento da FUTEX.");
+  await page.goto(FUTEX_URL, { waitUntil: "domcontentloaded", timeout: 35_000 });
+  await page.waitForTimeout(2_000);
 
-  const session = { context, page, closed: false };
-  const reportProgress = (message) => {
-    try {
-      if (typeof onProgress === "function") onProgress(message);
-    } catch {
-      // Atualizar o painel nunca deve interromper a automação.
-    }
-  };
-
-  try {
-    reportProgress("Conectando ao atendimento da FUTEX.");
-    await page.goto(FUTEX_URL, { waitUntil: "domcontentloaded", timeout: 35_000 });
-    await page.waitForTimeout(2_000);
+  // O widget da FUTEX é servido por chatx.site. Quando o Cloudflare desafia
+  // esse recurso, a resposta 403 vem como HTML e o script não chega a iniciar.
+  // Abrimos a URL do recurso como página principal para que a pessoa possa
+  // concluir a verificação humana na mesma sessão e preservar o cookie.
+  if (session.widgetChallengeUrl) {
+    const challengeUrl = session.widgetChallengeUrl;
+    await page.goto(challengeUrl, { waitUntil: "domcontentloaded", timeout: 35_000 });
+    await page.waitForTimeout(1_000);
+    return {
+      session,
+      result: {
+        status: "needs_human",
+        captchaRequired: true,
+        message: "O Cloudflare bloqueou o arquivo do chat da FUTEX. Conclua a verificação humana exibida abaixo para continuar.",
+      },
+    };
+  }
 
     // A FUTEX pode enviar uma saudação/áudio antes de liberar o campo de resposta.
     // Aguarda o prompt real ou uma opção clicável, sem tentar opções inexistentes.
@@ -1060,6 +1061,49 @@ export async function startFutexSession(payload, onProgress = () => {}) {
       return { result };
     }
     return { session, result };
+}
+
+export async function startFutexSession(payload, onProgress = () => {}) {
+  const browser = await getBrowser();
+  const context = await browser.newContext({
+    locale: "pt-BR",
+    viewport: { width: 1365, height: 900 },
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(12_000);
+
+  const session = {
+    context,
+    page,
+    closed: false,
+    payload,
+    widgetChallengeUrl: null,
+    reportProgress: null,
+  };
+  const reportProgress = (message) => {
+    try {
+      if (typeof onProgress === "function") onProgress(message);
+    } catch {
+      // Atualizar o painel nunca deve interromper a automação.
+    }
+  };
+  session.reportProgress = reportProgress;
+
+  page.on("response", (response) => {
+    try {
+      const url = new URL(response.url());
+      if (url.hostname !== "chatx.site" || response.status() !== 403) return;
+      const headers = response.headers();
+      if (String(headers["cf-mitigated"] || "").toLowerCase() === "challenge") {
+        session.widgetChallengeUrl = response.url();
+      }
+    } catch {
+      // Eventos de rede não devem interromper o atendimento.
+    }
+  });
+
+  try {
+    return await runFutexAutomation(session, payload, reportProgress);
   } catch (error) {
     await closeFutexSession(session);
     throw error;
@@ -1102,6 +1146,24 @@ export async function isCloudflareChallenge(session) {
 
 export async function resumeFutexAfterCloudflare(session) {
   if (!session || session.closed) throw new Error("A sessão da FUTEX não está mais ativa.");
+
+  // Se a verificação foi exigida pelo domínio do widget, o desafio foi aberto
+  // como página principal. Após a confirmação, voltamos à FUTEX na mesma sessão
+  // para reutilizar o cookie do Cloudflare e continuar o formulário original.
+  if (session.widgetChallengeUrl && session.payload) {
+    if (await isCloudflareChallenge(session)) {
+      return {
+        status: "needs_human",
+        captchaRequired: true,
+        message: "O Cloudflare ainda está aguardando a confirmação humana no domínio do chat. Conclua a verificação para continuar.",
+      };
+    }
+    session.widgetChallengeUrl = null;
+    session.scope = session.page;
+    const resumed = await runFutexAutomation(session, session.payload, session.reportProgress || (() => {}));
+    return resumed.result;
+  }
+
   const { result, conversation, text, captchaRequired } =
     await waitForFutexAccessResult(session, 45_000, 0);
 

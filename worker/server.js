@@ -667,20 +667,25 @@ app.get("/api/test-requests/:id", async (req, res) => {
 
   let captchaView;
   if (session && job.captchaRequired === true && !busySessions.has(req.params.id)) {
+    const userInteractedWithCaptcha = session.captchaInteracted === true;
     const challengeActive = await isCloudflareChallenge(session).catch(() => true);
-    if (challengeActive) {
+
+    // Entrega a tela remota desde o primeiro retorno. O detector não pode
+    // retomar a FUTEX antes de o usuário conseguir ver e tocar no desafio.
+    if (!userInteractedWithCaptcha || challengeActive) {
       try {
         const viewport = session.page.viewportSize() || { width: 1365, height: 900 };
-        const screenshot = await session.page.screenshot({ type: "jpeg", quality: 62, timeout: 8_000 });
+        const screenshot = await session.page.screenshot({ type: "jpeg", quality: 62, timeout: 15_000 });
         captchaView = {
           image: "data:image/jpeg;base64," + screenshot.toString("base64"),
           width: viewport.width,
           height: viewport.height,
         };
-      } catch {
-        // Mantém a etapa de verificação ativa; a próxima consulta tentará novamente.
+      } catch (error) {
+        console.warn("Não foi possível capturar a tela da verificação Cloudflare:", error?.message || "erro desconhecido");
       }
     } else {
+      session.captchaInteracted = false;
       busySessions.add(req.params.id);
       job = updateJob(req.params.id, {
         status: "running",
@@ -744,6 +749,7 @@ app.post("/api/test-requests/:id/captcha-action", async (req, res) => {
 
   try {
     await session.page.mouse.click(x, y, { delay: 80 });
+    session.captchaInteracted = true;
     session.startedAt = Date.now();
     return res.status(202).json(safeJob(job));
   } catch {

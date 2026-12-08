@@ -165,7 +165,7 @@ jobs:
             const directWidget = await page.request.get("https://chatx.site/widget.js", { timeout: 15_000 }).catch((error) => ({ status: () => 0, allHeaders: async () => ({}), text: async () => String(error) }));
             events.directWidgetFetch = {
               status: directWidget.status(),
-              headers: await directWidget.allHeaders().catch(() => ({})),
+              headers: await directWidget.headers().catch(() => ({})),
               bodyStart: (await directWidget.text().catch(() => "")).slice(0, 1200),
             };
             for (const delay of [0, 4, 10, 20]) {

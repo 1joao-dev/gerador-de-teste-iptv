@@ -217,6 +217,7 @@ type TestRequest = {
   message?: string;
   captchaRequired?: boolean;
   captchaView?: { image: string; width: number; height: number };
+  captchaViewError?: string;
 };
 
 const DEVICE_OPTIONS = [
@@ -2090,7 +2091,7 @@ function App() {
                           <div className="cloudflare-panel-heading"><ShieldCheck size={18} /><div><strong>Verificação humana do Cloudflare</strong><p>A FUTEX pediu uma confirmação de segurança. Toque no desafio abaixo para validar nesta mesma sessão.</p></div></div>
                           {flowRequest.captchaView?.image
                             ? <img className="cloudflare-browser-view" src={flowRequest.captchaView.image} alt="Tela de verificação da FUTEX. Toque no desafio para continuar." onClick={(event) => void clickCloudflareChallenge(event)} />
-                            : <div className="cloudflare-loading"><LoaderCircle size={18} className="spin" /> Preparando a tela de verificação...</div>}
+                            : <div className="cloudflare-loading">{flowRequest.captchaViewError || <><LoaderCircle size={18} className="spin" /> Preparando a tela de verificação...</>}</div>}
                           <p className="cloudflare-hint">A confirmação será enviada ao navegador que já está conectado à FUTEX. Não feche esta solicitação.</p>
                           <button className="secondary-button" type="button" onClick={() => void refreshFlowRequest(true)} disabled={refreshingFlow}>{refreshingFlow ? <LoaderCircle size={14} className="spin" /> : <RefreshCw size={14} />} Atualizar verificação</button>
                         </div>}

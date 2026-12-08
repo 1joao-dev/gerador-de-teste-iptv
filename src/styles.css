@@ -3861,3 +3861,32 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
     top: calc(50% - 38px);
   }
 }
+
+
+/* Detalhes do histórico em janela visível ao selecionar uma solicitação */
+.history-detail-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow-y: auto;
+  background: rgba(5, 7, 19, .78);
+  backdrop-filter: blur(7px);
+  -webkit-backdrop-filter: blur(7px);
+}
+.history-detail-dialog {
+  width: min(720px, 100%);
+  max-height: 86vh;
+  max-height: 86dvh;
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 24px 90px rgba(0, 0, 0, .48);
+}
+@media (max-width: 640px) {
+  .history-detail-overlay { align-items: center; padding: 12px; }
+  .history-detail-dialog { max-height: 90vh; max-height: 90dvh; }
+}

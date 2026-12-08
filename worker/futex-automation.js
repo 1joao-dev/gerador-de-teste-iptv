@@ -1051,6 +1051,69 @@ export async function startFutexSession(payload, onProgress = () => {}) {
   }
 }
 
+export function isCloudflareChallengeText(value = "") {
+  const text = String(value || "");
+  if (/verificado\s*[✓✔]?/i.test(text)) return false;
+  return /verifica[cç][aã]o de seguran[cç]a|confirme.{0,40}(?:humano|verifica[cç][aã]o)|verify you are human|checking your browser|performing security verification/i.test(text);
+}
+
+export async function isCloudflareChallenge(session) {
+  if (!session?.page || session.closed) return false;
+  const page = session.page;
+  const text = await visibleText(page).catch(() => "");
+  if (isCloudflareChallengeText(text)) return true;
+
+  const tokenPresent = await page.locator('input[name="cf-turnstile-response"]')
+    .evaluateAll((items) => items.some((item) => String(item.value || "").trim().length > 0))
+    .catch(() => false);
+  if (tokenPresent) return false;
+
+  const challengeFrame = page.frames().some((frame) =>
+    /challenges\.cloudflare\.com/i.test(frame.url())
+    && /turnstile|challenge-platform/i.test(frame.url()),
+  );
+  if (challengeFrame) return true;
+
+  return await page.locator([
+    'iframe[src*="challenges.cloudflare.com"]',
+    ".cf-turnstile",
+    '[data-sitekey][data-callback]',
+  ].join(", ")).count().then((count) => count > 0).catch(() => false);
+}
+
+export async function resumeFutexAfterCloudflare(session) {
+  if (!session || session.closed) throw new Error("A sessão da FUTEX não está mais ativa.");
+  const { result, conversation, text, captchaRequired } =
+    await waitForFutexAccessResult(session, 45_000, 0);
+
+  if (captchaRequired || await isCloudflareChallenge(session)) {
+    return {
+      status: "needs_human",
+      captchaRequired: true,
+      message: "A FUTEX ainda está aguardando a verificação humana do Cloudflare. Conclua a confirmação para continuar.",
+    };
+  }
+
+  if (result) {
+    const assistantTranscript = (conversation?.chatMessages || [])
+      .filter((item) => item.role === "assistant")
+      .map((item) => item.text)
+      .join("\n");
+    const optionTranscript = (conversation?.chatOptions || []).join("\n");
+    const recommendedApp = session.recommendedApp || extractRecommendedApp(
+      [assistantTranscript, optionTranscript, conversation?.chatTranscript, text].filter(Boolean).join("\n"),
+    );
+    const appGuideUrl = await extractGuideUrl(session.scope || session.page);
+    return {
+      ...result,
+      ...(recommendedApp ? { recommendedApp } : {}),
+      ...(appGuideUrl ? { appGuideUrl } : {}),
+    };
+  }
+
+  return interpretFutexStep(session);
+}
+
 async function waitForFutexAccessResult(session, timeout = 45_000, previousBotCount = 0) {
   const scope = session.scope || session.page;
   const startedAt = Date.now();
@@ -1069,6 +1132,9 @@ async function waitForFutexAccessResult(session, timeout = 45_000, previousBotCo
       || extractResult(text)
       || extractResult(newAssistantReply, { allowUnmarked: true });
     if (result) return { result, conversation, text };
+    if (await isCloudflareChallenge(session)) {
+      return { captchaRequired: true, conversation, text };
+    }
     await session.page.waitForTimeout(500).catch(() => undefined);
   }
 
@@ -1083,7 +1149,14 @@ export async function continueFutexSession(session, installed) {
     try {
       const before = await readFutexConversation(session).catch(() => ({ chatBotCount: 0 }));
       await clickChoiceAny(scope, ["Sim, consegui", "Sim, consegui instalar", "Já instalei", "Sim"]);
-      const { result, conversation, text } = await waitForFutexAccessResult(session, 45_000, before.chatBotCount);
+      const { result, conversation, text, captchaRequired } = await waitForFutexAccessResult(session, 45_000, before.chatBotCount);
+      if (captchaRequired) {
+        return {
+          status: "needs_human",
+          captchaRequired: true,
+          message: "A FUTEX solicitou a verificação humana do Cloudflare. Conclua a confirmação no quadro exibido pelo IPTV Flow.",
+        };
+      }
       if (result) {
         const assistantTranscript = conversation?.chatMessages
           .filter((item) => item.role === "assistant")

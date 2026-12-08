@@ -34,81 +34,157 @@ jobs:
         working-directory: worker
         run: npx playwright install --with-deps chromium
 
-      - name: Capture FUTEX chat as it becomes ready without sending customer data
+      - name: Inspect FUTEX initial page without submitting customer data
         working-directory: worker
         env:
           FUTEX_URL: https://futex.com.br/teste/
-          FUTEX_HEADLESS: "true"
         run: |
           node --input-type=module <<'NODE'
           import fs from "node:fs/promises";
-          import {
-            startFutexManualSession,
-            readFutexConversation,
-            closeFutexSession,
-            closeFutexBrowser,
-          } from "./futex-automation.js";
+          import { chromium } from "playwright";
 
-          let opened;
-          try {
-            opened = await startFutexManualSession();
-            const snapshots = [];
-            const capture = async (label) => {
-              const chat = await readFutexConversation(opened.session);
-              const dom = await opened.session.scope.locator("body").evaluate(() => {
-                const findChatRoot = (root) => {
-                  if (root.querySelector?.(".messages")) return root;
-                  for (const host of Array.from(root.querySelectorAll("*"))) {
-                    if (!host.shadowRoot) continue;
-                    const found = findChatRoot(host.shadowRoot);
-                    if (found) return found;
-                  }
-                  return undefined;
-                };
-                const root = findChatRoot(document) || document;
-                const messages = root.querySelector(".messages");
-                const input = root.querySelector('textarea[aria-label="Mensagem"], textarea');
-                const elements = Array.from(root.querySelectorAll(
-                  "button, [role='button'], [role='option'], a, .chip, .cta, input, textarea, select"
-                )).slice(0, 80).map((element) => ({
-                  tag: element.tagName.toLowerCase(),
-                  role: element.getAttribute("role"),
-                  className: element.getAttribute("class"),
-                  text: (element.innerText || element.textContent || "").trim().slice(0, 250),
-                  placeholder: element.getAttribute("placeholder"),
-                  ariaLabel: element.getAttribute("aria-label"),
-                  disabled: Boolean(element.disabled),
-                  outerHTML: element.outerHTML.slice(0, 600),
-                }));
-                return {
-                  messagesText: (messages?.innerText || "").trim().slice(0, 8000),
-                  messagesHTML: (messages?.innerHTML || "").slice(0, 16000),
-                  input: input ? {
-                    placeholder: input.getAttribute("placeholder"),
-                    disabled: Boolean(input.disabled),
-                    outerHTML: input.outerHTML.slice(0, 1000),
-                  } : null,
-                  elements,
-                };
-              });
-              snapshots.push({ label, chat, dom });
+          const browser = await chromium.launch({ headless: true });
+          const context = await browser.newContext({
+            locale: "pt-BR",
+            viewport: { width: 1365, height: 900 },
+          });
+          const page = await context.newPage();
+          const events = { pageErrors: [], consoleErrors: [], failedRequests: [], badResponses: [] };
+
+          page.on("pageerror", (error) => events.pageErrors.push(error.message.slice(0, 500)));
+          page.on("console", (message) => {
+            if (message.type() === "error") events.consoleErrors.push(message.text().slice(0, 500));
+          });
+          page.on("requestfailed", (request) => {
+            let pathname = "";
+            try { pathname = new URL(request.url()).pathname; } catch {}
+            events.failedRequests.push({
+              method: request.method(),
+              host: (() => { try { return new URL(request.url()).host; } catch { return ""; } })(),
+              pathname,
+              error: request.failure()?.errorText || "",
+            });
+          });
+          page.on("response", (response) => {
+            if (response.status() < 400) return;
+            let pathname = "";
+            try { pathname = new URL(response.url()).pathname; } catch {}
+            events.badResponses.push({
+              status: response.status(),
+              host: (() => { try { return new URL(response.url()).host; } catch { return ""; } })(),
+              pathname,
+            });
+          });
+
+          const inspectFrame = async (frame) => frame.locator("body").evaluate((body) => {
+            const roots = [document];
+            const hosts = [];
+            const visit = (root) => {
+              for (const host of Array.from(root.querySelectorAll?.("*") || [])) {
+                if (!host.shadowRoot) continue;
+                hosts.push({
+                  tag: host.tagName.toLowerCase(),
+                  id: host.id || "",
+                  className: String(host.getAttribute("class") || "").slice(0, 200),
+                });
+                roots.push(host.shadowRoot);
+                visit(host.shadowRoot);
+              }
             };
-            await capture("initial");
-            for (const seconds of [3, 7, 12, 20]) {
-              await opened.session.page.waitForTimeout(seconds * 1000);
-              await capture("+" + seconds + "s");
+            visit(document);
+            const visible = (element) => {
+              const rect = element.getBoundingClientRect();
+              const style = window.getComputedStyle(element);
+              return rect.width > 0 && rect.height > 0
+                && style.visibility !== "hidden"
+                && style.display !== "none";
+            };
+            const controls = [];
+            const textParts = [body.innerText || ""];
+            const selector = [
+              "button", "[role='button']", "[role='option']", "a",
+              "input", "textarea", "select", "[contenteditable='true']",
+              ".messages", ".msg", ".system", ".chip", ".cta",
+              "[aria-live]", "[data-message]", "[class*='chat']",
+              "[class*='message']", "[class*='option']",
+            ].join(", ");
+            for (const root of roots) {
+              for (const element of Array.from(root.querySelectorAll?.(selector) || [])) {
+                if (!visible(element)) continue;
+                const text = (element.innerText || element.textContent || "").trim();
+                if (text && text.length <= 2_000) textParts.push(text);
+                if (controls.length < 120) {
+                  controls.push({
+                    tag: element.tagName.toLowerCase(),
+                    type: element.getAttribute("type"),
+                    role: element.getAttribute("role"),
+                    id: element.id || "",
+                    className: String(element.getAttribute("class") || "").slice(0, 200),
+                    text: text.slice(0, 350),
+                    placeholder: element.getAttribute("placeholder"),
+                    ariaLabel: element.getAttribute("aria-label"),
+                    disabled: Boolean(element.disabled),
+                    contentEditable: element.getAttribute("contenteditable"),
+                    outerHTML: element.outerHTML.slice(0, 700),
+                  });
+                }
+              }
             }
-            const report = { status: "completed", snapshots, checkedAt: new Date().toISOString() };
+            return {
+              bodyText: (body.innerText || "").trim().slice(0, 8_000),
+              visibleText: [...new Set(textParts.map((item) => item.trim()).filter(Boolean))].join("\n").slice(0, 12_000),
+              hosts: hosts.slice(0, 80),
+              controls,
+              iframeCount: document.querySelectorAll("iframe").length,
+              iframes: Array.from(document.querySelectorAll("iframe")).slice(0, 20).map((frame) => {
+                let host = "";
+                let pathname = "";
+                try {
+                  const url = new URL(frame.src);
+                  host = url.host;
+                  pathname = url.pathname;
+                } catch {}
+                return { title: frame.title, host, pathname, id: frame.id, className: frame.className };
+              }),
+            };
+          });
+
+          const snapshots = [];
+          try {
+            await page.goto(process.env.FUTEX_URL, { waitUntil: "domcontentloaded", timeout: 35_000 });
+            for (const delay of [0, 4, 10, 20]) {
+              if (delay) await page.waitForTimeout(delay * 1000);
+              const frames = [];
+              for (const frame of page.frames().slice(0, 10)) {
+                try {
+                  frames.push({
+                    name: frame.name(),
+                    url: (() => { try { const u = new URL(frame.url()); return u.origin + u.pathname; } catch { return ""; } })(),
+                    ...(await inspectFrame(frame)),
+                  });
+                } catch (error) {
+                  frames.push({ name: frame.name(), error: String(error).slice(0, 400) });
+                }
+              }
+              snapshots.push({
+                elapsedSeconds: delay,
+                url: page.url().split("?")[0],
+                title: await page.title(),
+                frames,
+              });
+            }
+            await page.screenshot({ path: "./futex-diagnostic.png", fullPage: true }).catch(() => undefined);
+            const report = { status: "completed", checkedAt: new Date().toISOString(), snapshots, events };
             await fs.writeFile("./futex-diagnostic-report.json", JSON.stringify(report, null, 2), "utf8");
-            console.log("FUTEX_CHAT_TIMELINE=" + JSON.stringify(report));
+            console.log("FUTEX_PAGE_DIAGNOSTIC=" + JSON.stringify(report));
           } catch (error) {
-            const report = { status: "failed", message: error instanceof Error ? error.message : String(error), checkedAt: new Date().toISOString() };
+            const report = { status: "failed", checkedAt: new Date().toISOString(), error: String(error), snapshots, events };
             await fs.writeFile("./futex-diagnostic-report.json", JSON.stringify(report, null, 2), "utf8");
-            console.error("FUTEX_CHAT_TIMELINE=" + JSON.stringify(report));
+            console.error("FUTEX_PAGE_DIAGNOSTIC=" + JSON.stringify(report));
             process.exitCode = 1;
           } finally {
-            if (opened?.session) await closeFutexSession(opened.session);
-            await closeFutexBrowser();
+            await context.close().catch(() => undefined);
+            await browser.close().catch(() => undefined);
           }
           NODE
 
@@ -117,6 +193,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: futex-live-diagnostic
-          path: worker/futex-diagnostic-report.json
+          path: |
+            worker/futex-diagnostic-report.json
+            worker/futex-diagnostic.png
           if-no-files-found: warn
           retention-days: 3

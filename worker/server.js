@@ -666,6 +666,7 @@ app.get("/api/test-requests/:id", async (req, res) => {
   }
 
   let captchaView;
+  let captchaViewError;
   if (job.captchaRequired === true && !session) {
     job = updateJob(req.params.id, {
       status: "failed",
@@ -692,7 +693,8 @@ app.get("/api/test-requests/:id", async (req, res) => {
           height: viewport.height,
         };
       } catch (error) {
-        console.warn("Não foi possível capturar a tela da verificação Cloudflare:", error?.message || "erro desconhecido");
+        captchaViewError = error instanceof Error ? error.message : "Falha ao capturar a tela do Cloudflare.";
+        console.warn("Não foi possível capturar a tela da verificação Cloudflare:", captchaViewError);
       }
     } else {
       session.captchaInteracted = false;
@@ -732,6 +734,7 @@ app.get("/api/test-requests/:id", async (req, res) => {
   return res.json({
     ...safeJob(jobs.get(req.params.id) || job),
     ...(captchaView ? { captchaView } : {}),
+    ...(captchaViewError ? { captchaViewError } : {}),
   });
 });
 
@@ -751,16 +754,16 @@ app.post("/api/test-requests/:id/captcha-action", async (req, res) => {
 
   const x = Number(req.body?.x);
   const y = Number(req.body?.y);
-  const viewport = session.page.viewportSize() || { width: 1365, height: 900 };
+  const captchaPage = session.captchaPage && !session.captchaPage.isClosed()
+    ? session.captchaPage
+    : session.page;
+  const viewport = captchaPage.viewportSize() || { width: 1365, height: 900 };
   if (!Number.isFinite(x) || !Number.isFinite(y)
     || x < 0 || y < 0 || x >= viewport.width || y >= viewport.height) {
     return res.status(400).json({ message: "Toque inválido para a tela de verificação." });
   }
 
   try {
-    const captchaPage = session.captchaPage && !session.captchaPage.isClosed()
-      ? session.captchaPage
-      : session.page;
     await captchaPage.mouse.click(x, y, { delay: 80 });
     session.captchaInteracted = true;
     session.startedAt = Date.now();

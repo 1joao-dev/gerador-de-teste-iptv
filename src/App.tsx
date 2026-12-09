@@ -216,7 +216,7 @@ type TestRequest = {
   chatOptions?: string[];
   message?: string;
   captchaRequired?: boolean;
-  captchaView?: { image: string; width: number; height: number };
+  captchaView?: { image: string; width: number; height: number; offsetX?: number; offsetY?: number };
   captchaViewError?: string;
 };
 
@@ -1409,8 +1409,10 @@ function App() {
     if (!API_BASE_URL || !(flowRequest?.captchaRequired || cloudflarePending) || !flowRequest.captchaView) return;
     const rect = event.currentTarget.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    const x = Math.round(((event.clientX - rect.left) / rect.width) * flowRequest.captchaView.width);
-    const y = Math.round(((event.clientY - rect.top) / rect.height) * flowRequest.captchaView.height);
+    const x = Math.round((flowRequest.captchaView.offsetX || 0)
+      + ((event.clientX - rect.left) / rect.width) * flowRequest.captchaView.width);
+    const y = Math.round((flowRequest.captchaView.offsetY || 0)
+      + ((event.clientY - rect.top) / rect.height) * flowRequest.captchaView.height);
 
     try {
       const response = await apiRequest("/api/test-requests/" + encodeURIComponent(flowRequest.id) + "/captcha-action", {

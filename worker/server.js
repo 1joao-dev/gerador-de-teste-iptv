@@ -24,6 +24,7 @@ import {
 } from "./futex-automation.js";
 import { extractRecommendedApp } from "./futex-parser.js";
 import { AuthStore } from "./auth-store.js";
+import { isJobBlockingNewRequest } from "./job-lifecycle.js";
 import webpush from "web-push";
 
 const app = express();
@@ -206,13 +207,11 @@ function requireApiToken(req, res, next) {
 }
 
 function activeCount() {
-  return [...jobs.values()].filter((job) =>
-    ["queued", "running", "awaiting_app"].includes(job.status)
-      || (job.status === "needs_human" && (
-        (Array.isArray(job.chatOptions) && job.chatOptions.length > 0)
-        || job.captchaRequired === true
-      )),
-  ).length;
+  return [...jobs.values()].filter((job) => {
+    const session = sessions.get(job.id);
+    const hasLiveSession = Boolean(session && !session.closed);
+    return isJobBlockingNewRequest(job, hasLiveSession);
+  }).length;
 }
 
 function closeSessionForJob(id, session) {
@@ -914,7 +913,24 @@ const expiryTimer = setInterval(() => {
       updateJob(id, {
         status: "needs_human",
         chatOptions: [],
+        captchaRequired: false,
         message: "O atendimento expirou por tempo de inatividade. Inicie uma nova solicitação.",
+      });
+    }
+  }
+
+  // Um registro de CAPTCHA/opções sem sessão real não pode bloquear o limite
+  // de atendimentos. Isso também limpa registros antigos criados antes desta correção.
+  for (const job of jobs.values()) {
+    const session = sessions.get(job.id);
+    const hasPendingManualStep = job.status === "needs_human"
+      && ((Array.isArray(job.chatOptions) && job.chatOptions.length > 0)
+        || job.captchaRequired === true);
+    if (hasPendingManualStep && (!session || session.closed)) {
+      updateJob(job.id, {
+        chatOptions: [],
+        captchaRequired: false,
+        message: "A sessão da FUTEX expirou ou não está mais ativa. Gere uma nova solicitação para continuar.",
       });
     }
   }

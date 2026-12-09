@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ChangeEvent, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent } from "react";
 import {
   Activity,
   ArrowRight,
@@ -560,6 +560,7 @@ function App() {
   const [flowRequest, setFlowRequest] = useState<TestRequest | null>(null);
   const [flowStage, setFlowStage] = useState<"form" | "install" | "waiting" | "result">("form");
   const [form, setForm] = useState({ customerName: "", contact: "", device: "", brand: "", brandOther: "" });
+  const refreshFlowInFlightRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -1419,7 +1420,10 @@ function App() {
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.message || "Não foi possível enviar o toque para a verificação.");
-      setToast("Toque enviado. Aguarde a confirmação do Cloudflare.");
+      setFlowRequest((current) => current ? { ...current, captchaView: undefined, captchaViewError: undefined } : current);
+      setToast("Toque enviado. Conferindo a verificação do Cloudflare...");
+      await new Promise((resolve) => window.setTimeout(resolve, 800));
+      await refreshFlowRequest(true);
     } catch (error) {
       setToast(error instanceof Error ? error.message : "Falha ao interagir com a verificação.");
     }
@@ -1427,17 +1431,26 @@ function App() {
 
   async function refreshFlowRequest(silent = false) {
     if (!API_BASE_URL || !flowRequest) {
-      setToast("A atualização ficará disponível quando a automação estiver conectada.");
+      if (!silent) setToast("A atualização ficará disponível quando a automação estiver conectada.");
       return;
     }
-    setRefreshingFlow(true);
+    if (refreshFlowInFlightRef.current) return;
+    refreshFlowInFlightRef.current = true;
+    if (!silent) setRefreshingFlow(true);
     try {
       const response = await apiRequest("/api/test-requests/" + encodeURIComponent(flowRequest.id));
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.message || "Não foi possível consultar o andamento.");
-      const updated = normalizeTestRequest({ ...flowRequest, ...result });
+      const updated = normalizeTestRequest({
+        ...flowRequest,
+        ...result,
+        captchaView: result.captchaView,
+        captchaViewError: result.captchaViewError,
+      });
       setFlowRequest(updated);
-      setRequests((current) => current.map((item) => item.id === updated.id ? updated : item));
+      setRequests((current) => current.map((item) => item.id === updated.id
+        ? { ...updated, captchaView: undefined, captchaViewError: undefined }
+        : item));
       if (hasTestResult(updated)) setFlowStage("result");
       else if (updated.status === "awaiting_app" && updated.recommendedApp && updated.appInstalled !== true) setFlowStage("install");
       else setFlowStage("waiting");
@@ -1445,7 +1458,8 @@ function App() {
     } catch (error) {
       if (!silent) setToast(error instanceof Error ? error.message : "Falha ao consultar o andamento.");
     } finally {
-      setRefreshingFlow(false);
+      refreshFlowInFlightRef.current = false;
+      if (!silent) setRefreshingFlow(false);
     }
   }
 
@@ -1455,10 +1469,11 @@ function App() {
       || /cloudflare|verifica[cç][aã]o humana/i.test(flowRequest.message || "")
     );
     const normalPending = ["queued", "running", "awaiting_app"].includes(flowRequest?.status || "");
-    if (!API_BASE_URL || !flowRequest || !["waiting", "install"].includes(flowStage) || (!normalPending && !cloudflarePending)) return;
+    const cloudflareNeedsImage = cloudflarePending && !flowRequest?.captchaView?.image;
+    if (!API_BASE_URL || !flowRequest || !["waiting", "install"].includes(flowStage) || (!normalPending && !cloudflareNeedsImage)) return;
     const interval = window.setInterval(() => { void refreshFlowRequest(true); }, 5_000);
     return () => window.clearInterval(interval);
-  }, [flowRequest?.id, flowRequest?.status, flowRequest?.captchaRequired, flowRequest?.message, flowStage]);
+  }, [flowRequest?.id, flowRequest?.status, flowRequest?.captchaRequired, flowRequest?.message, flowRequest?.captchaView?.image, flowStage]);
 
   async function copyValue(label: string, value?: string) {
     if (!value) return;

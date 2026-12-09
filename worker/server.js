@@ -712,16 +712,46 @@ app.get("/api/test-requests/:id", async (req, res) => {
     } else if (challengeActive) {
       try {
         const viewport = captchaPage.viewportSize() || { width: 1365, height: 900 };
+
+        // Mostra o próprio quadro do Turnstile em tamanho maior. A captura da
+        // página inteira deixa a caixa pequena demais em telas de celular/tablet.
+        let clip = null;
+        for (const selector of [
+          'iframe[src*="challenges.cloudflare.com"]',
+          'iframe[src*="turnstile"]',
+          ".cf-turnstile",
+        ]) {
+          const bounds = await captchaPage.locator(selector).first().boundingBox().catch(() => null);
+          if (!bounds || bounds.width < 80 || bounds.height < 25) continue;
+          const padX = 18;
+          const padY = 14;
+          const x = Math.max(0, Math.floor(bounds.x - padX));
+          const y = Math.max(0, Math.floor(bounds.y - padY));
+          const right = Math.min(viewport.width, Math.ceil(bounds.x + bounds.width + padX));
+          const bottom = Math.min(viewport.height, Math.ceil(bounds.y + bounds.height + padY));
+          if (right - x >= 80 && bottom - y >= 25) {
+            clip = { x, y, width: right - x, height: bottom - y };
+            break;
+          }
+        }
+
         const screenshot = await withFallbackTimeout(
-          captchaPage.screenshot({ type: "jpeg", quality: 72, timeout: 8_000 }),
+          captchaPage.screenshot({
+            type: "jpeg",
+            quality: 82,
+            ...(clip ? { clip } : {}),
+            timeout: 8_000,
+          }),
           10_000,
           null,
         );
         if (!screenshot) throw new Error("A tela do Cloudflare demorou para responder. Tente atualizar novamente.");
         captchaView = {
           image: "data:image/jpeg;base64," + screenshot.toString("base64"),
-          width: viewport.width,
-          height: viewport.height,
+          width: clip ? clip.width : viewport.width,
+          height: clip ? clip.height : viewport.height,
+          offsetX: clip ? clip.x : 0,
+          offsetY: clip ? clip.y : 0,
         };
         session.captchaView = captchaView;
         session.captchaInteracted = false;
@@ -804,6 +834,14 @@ app.post("/api/test-requests/:id/captcha-action", async (req, res) => {
   }
 
   try {
+    console.info("FUTEX Cloudflare: toque encaminhado.", {
+      jobId: req.params.id,
+      x,
+      y,
+      viewportWidth: viewport.width,
+      viewportHeight: viewport.height,
+      challengeTab: Boolean(session.captchaPage && !session.captchaPage.isClosed()),
+    });
     await captchaPage.mouse.click(x, y, { delay: 80 });
     session.captchaInteracted = true;
     session.captchaView = null;

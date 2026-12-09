@@ -715,16 +715,28 @@ app.get("/api/test-requests/:id", async (req, res) => {
 
         // Mostra o próprio quadro do Turnstile em tamanho maior. A captura da
         // página inteira deixa a caixa pequena demais em telas de celular/tablet.
+        // Localiza o iframe real do desafio pela árvore de frames do Playwright.
+        // O iframe pode estar dentro do Shadow DOM e não aparecer em locator("iframe").
+        // Usar frameElement() também evita três esperas de 12 s quando o seletor não existe.
         let clip = null;
-        for (const selector of [
-          'iframe[src*="challenges.cloudflare.com"]',
-          'iframe[src*="turnstile"]',
-          ".cf-turnstile",
-        ]) {
-          const bounds = await captchaPage.locator(selector).first().boundingBox().catch(() => null);
+        let challengeFrameCount = 0;
+        for (const frame of captchaPage.frames()) {
+          if (frame === captchaPage.mainFrame()) continue;
+          if (!/challenges\\.cloudflare\\.com/i.test(frame.url())) continue;
+          if (!/turnstile|challenge-platform/i.test(frame.url())) continue;
+          challengeFrameCount += 1;
+
+          const bounds = await withFallbackTimeout(
+            frame.frameElement()
+              .then((element) => element.boundingBox())
+              .catch(() => null),
+            1_500,
+            null,
+          );
           if (!bounds || bounds.width < 80 || bounds.height < 25) continue;
-          const padX = 18;
-          const padY = 14;
+
+          const padX = 22;
+          const padY = 18;
           const x = Math.max(0, Math.floor(bounds.x - padX));
           const y = Math.max(0, Math.floor(bounds.y - padY));
           const right = Math.min(viewport.width, Math.ceil(bounds.x + bounds.width + padX));
@@ -759,6 +771,9 @@ app.get("/api/test-requests/:id", async (req, res) => {
           jobId: req.params.id,
           challengeTab: Boolean(session.captchaPage && !session.captchaPage.isClosed()),
           imageBytes: screenshot.length,
+          captureMode: clip ? "turnstile-frame" : "full-page",
+          challengeFrameCount,
+          clip,
         });
       } catch (error) {
         session.captchaView = null;

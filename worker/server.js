@@ -80,6 +80,16 @@ function safeJob(job) {
   return publicJob;
 }
 
+function withFallbackTimeout(promise, timeoutMs, fallback) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), timeoutMs);
+    Promise.resolve(promise).then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      () => { clearTimeout(timer); resolve(fallback); },
+    );
+  });
+}
+
 function persistJobs() {
   const snapshot = JSON.stringify(
     [...jobs.values()].map((job) => {
@@ -687,29 +697,46 @@ app.get("/api/test-requests/:id", async (req, res) => {
     const captchaPage = session.captchaPage && !session.captchaPage.isClosed()
       ? session.captchaPage
       : session.page;
-    const challengeActive = await isCloudflareChallenge(session).catch(() => true);
 
-    // Captura a aba dedicada do chatx.site; a página da FUTEX pode ficar vazia
-    // quando o arquivo do widget recebe HTTP 403 do Cloudflare.
-    if (!userInteractedWithCaptcha || challengeActive) {
+    // Antes do primeiro toque, entregue a imagem sem consultar o DOM do desafio.
+    // O Cloudflare pode deixar o renderer ocupado, fazendo o GET ultrapassar o
+    // timeout de 45 s da API. Depois de um toque, a checagem é limitada a 5 s.
+    const challengeActive = userInteractedWithCaptcha
+      ? await withFallbackTimeout(isCloudflareChallenge(session), 5_000, true)
+      : true;
+
+    // Reutiliza a captura enquanto o usuário ainda não interagiu. Isso evita
+    // capturas repetidas e mantém o endpoint de status rápido.
+    if (!userInteractedWithCaptcha && session.captchaView) {
+      captchaView = session.captchaView;
+    } else if (challengeActive) {
       try {
         const viewport = captchaPage.viewportSize() || { width: 1365, height: 900 };
-        const screenshot = await captchaPage.screenshot({ type: "jpeg", quality: 72, timeout: 20_000 });
+        const screenshot = await withFallbackTimeout(
+          captchaPage.screenshot({ type: "jpeg", quality: 72, timeout: 8_000 }),
+          10_000,
+          null,
+        );
+        if (!screenshot) throw new Error("A tela do Cloudflare demorou para responder. Tente atualizar novamente.");
         captchaView = {
           image: "data:image/jpeg;base64," + screenshot.toString("base64"),
           width: viewport.width,
           height: viewport.height,
         };
+        session.captchaView = captchaView;
+        session.captchaInteracted = false;
         console.info("FUTEX Cloudflare: tela de verificação capturada.", {
           jobId: req.params.id,
           challengeTab: Boolean(session.captchaPage && !session.captchaPage.isClosed()),
           imageBytes: screenshot.length,
         });
       } catch (error) {
+        session.captchaView = null;
         captchaViewError = error instanceof Error ? error.message : "Falha ao capturar a tela do Cloudflare.";
         console.warn("Não foi possível capturar a tela da verificação Cloudflare:", captchaViewError);
       }
     } else {
+      session.captchaView = null;
       session.captchaInteracted = false;
       busySessions.add(req.params.id);
       job = updateJob(req.params.id, {
@@ -779,6 +806,7 @@ app.post("/api/test-requests/:id/captcha-action", async (req, res) => {
   try {
     await captchaPage.mouse.click(x, y, { delay: 80 });
     session.captchaInteracted = true;
+    session.captchaView = null;
     session.startedAt = Date.now();
     return res.status(202).json(safeJob(job));
   } catch {

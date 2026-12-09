@@ -3890,3 +3890,31 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   .history-detail-overlay { align-items: center; padding: 12px; }
   .history-detail-dialog { max-height: 90vh; max-height: 90dvh; }
 }
+
+
+/* Expansão inline dos detalhes do histórico: funciona bem em toque/tablet */
+.history-expanded-row > td {
+  padding: 0 10px 14px !important;
+  border-bottom: 1px solid var(--line);
+  background: rgba(96, 112, 170, .08);
+}
+.history-inline-details {
+  margin: 8px 0 0;
+  padding: 18px;
+  border: 1px solid rgba(132, 151, 220, .22);
+  border-radius: 14px;
+  background: #111827;
+}
+.history-inline-details .panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.history-inline-details .secondary-button { white-space: nowrap; }
+.clickable-row.selected-row { background: rgba(126, 99, 255, .16); }
+.history-expanded-row .detail-grid { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+@media (max-width: 700px) {
+  .history-inline-details { padding: 13px; }
+  .history-expanded-row > td { padding: 0 5px 10px !important; }
+}

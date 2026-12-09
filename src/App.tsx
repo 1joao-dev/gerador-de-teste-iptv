@@ -1407,12 +1407,27 @@ function App() {
     const cloudflarePending = flowRequest?.status === "needs_human"
       && /cloudflare|verifica[cç][aã]o humana/i.test(String(flowRequest.message || ""));
     if (!API_BASE_URL || !(flowRequest?.captchaRequired || cloudflarePending) || !flowRequest.captchaView) return;
-    const rect = event.currentTarget.getBoundingClientRect();
+    const image = event.currentTarget;
+    const rect = image.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    const x = Math.round((flowRequest.captchaView.offsetX || 0)
-      + ((event.clientX - rect.left) / rect.width) * flowRequest.captchaView.width);
-    const y = Math.round((flowRequest.captchaView.offsetY || 0)
-      + ((event.clientY - rect.top) / rect.height) * flowRequest.captchaView.height);
+
+    // object-fit: contain pode deixar faixas vazias dentro do retângulo da imagem
+    // (principalmente quando max-height limita a captura). Mapeia só a área real
+    // desenhada para que o toque chegue ao ponto correto no navegador da FUTEX.
+    const naturalWidth = image.naturalWidth || flowRequest.captchaView.width;
+    const naturalHeight = image.naturalHeight || flowRequest.captchaView.height;
+    const scale = Math.min(rect.width / naturalWidth, rect.height / naturalHeight);
+    if (!Number.isFinite(scale) || scale <= 0) return;
+    const renderedWidth = naturalWidth * scale;
+    const renderedHeight = naturalHeight * scale;
+    const renderedLeft = rect.left + (rect.width - renderedWidth) / 2;
+    const renderedTop = rect.top + (rect.height - renderedHeight) / 2;
+    const imageX = event.clientX - renderedLeft;
+    const imageY = event.clientY - renderedTop;
+    if (imageX < 0 || imageY < 0 || imageX > renderedWidth || imageY > renderedHeight) return;
+
+    const x = Math.round((flowRequest.captchaView.offsetX || 0) + imageX / scale);
+    const y = Math.round((flowRequest.captchaView.offsetY || 0) + imageY / scale);
 
     try {
       const response = await apiRequest("/api/test-requests/" + encodeURIComponent(flowRequest.id) + "/captcha-action", {

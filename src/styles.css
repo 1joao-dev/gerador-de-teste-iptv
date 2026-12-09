@@ -3918,3 +3918,23 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   .history-inline-details { padding: 13px; }
   .history-expanded-row > td { padding: 0 5px 10px !important; }
 }
+.history-captcha-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 13px;
+  border: 1px solid rgba(132, 151, 220, .28);
+  border-radius: 11px;
+  background: rgba(126, 99, 255, .09);
+}
+.history-captcha-action > div { min-width: 180px; flex: 1; }
+.history-captcha-action strong { display: block; color: #e4e8ff; font-size: 11px; }
+.history-captcha-action p { margin: 5px 0 0; color: #9ba7c0; font-size: 9px; line-height: 1.5; }
+.history-captcha-action .primary-button { min-height: 36px; white-space: nowrap; }
+@media (max-width: 700px) {
+  .history-captcha-action { align-items: stretch; }
+  .history-captcha-action .primary-button { width: 100%; justify-content: center; }
+}

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hasCloudflareClearance, isCloudflareChallengeText, isFutexChatReady } from "./futex-automation.js";
+import { hasCloudflareClearance, isCloudflareChallenge, isCloudflareChallengeText, isFutexChatReady } from "./futex-automation.js";
 
 test("não considera a saudação nem o indicador de áudio como atendimento pronto", () => {
   assert.equal(isFutexChatReady({
@@ -108,4 +108,29 @@ test("trata falha ao consultar cookies como verificação não liberada", async 
   };
 
   assert.equal(await hasCloudflareClearance(session), false);
+});
+
+
+test("não considera token Turnstile como liberação sem cookie cf_clearance", async () => {
+  const session = {
+    page: {},
+    widgetChallengeUrl: "https://chatx.site/widget.js",
+    context: {
+      cookies: async () => [{ name: "__cf_bm", value: "session" }],
+    },
+  };
+
+  assert.equal(await isCloudflareChallenge(session), true);
+});
+
+test("considera o desafio do widget liberado somente com cf_clearance", async () => {
+  const session = {
+    page: {},
+    widgetChallengeUrl: "https://chatx.site/widget.js",
+    context: {
+      cookies: async () => [{ name: "cf_clearance", value: "clearance-token" }],
+    },
+  };
+
+  assert.equal(await isCloudflareChallenge(session), false);
 });

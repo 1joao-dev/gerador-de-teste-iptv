@@ -1103,6 +1103,7 @@ export async function startFutexSession(payload, onProgress = () => {}) {
     captchaInteracted: false,
     cloudflareChallengePresented: false,
     captchaView: null,
+    captchaViewAt: null,
     reportProgress: null,
   };
   const reportProgress = (message) => {
@@ -1163,14 +1164,18 @@ export function isCloudflareChallengeText(value = "") {
 
 export async function isCloudflareChallenge(session) {
   if (!session?.page || session.closed) return false;
+
+  // O token interno do Turnstile pode ser preenchido antes da validação final.
+  // Para o widget da FUTEX, só consideramos o desafio concluído quando o
+  // Cloudflare realmente emite o cookie cf_clearance no mesmo contexto.
+  if (session.widgetChallengeUrl) {
+    return !(await hasCloudflareClearance(session));
+  }
+
   const captchaPage = session.captchaPage && !session.captchaPage.isClosed()
     ? session.captchaPage
     : null;
   const page = captchaPage || session.page;
-  const tokenPresent = await page.locator('input[name="cf-turnstile-response"]')
-    .evaluateAll((items) => items.some((item) => String(item.value || "").trim().length > 0))
-    .catch(() => false);
-  if (tokenPresent) return false;
 
   const challengeFrame = page.frames().some((frame) =>
     /challenges\.cloudflare\.com/i.test(frame.url())

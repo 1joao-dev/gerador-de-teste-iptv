@@ -705,9 +705,16 @@ app.get("/api/test-requests/:id", async (req, res) => {
       ? await withFallbackTimeout(isCloudflareChallenge(session), 5_000, true)
       : true;
 
-    // Reutiliza a captura enquanto o usuário ainda não interagiu. Isso evita
-    // capturas repetidas e mantém o endpoint de status rápido.
-    if (!userInteractedWithCaptcha && session.captchaView) {
+    // Antes do primeiro toque, mantém a captura. Depois do toque, continua
+    // verificando o cookie de liberação em cada consulta e só atualiza a imagem
+    // a cada 5 s. Assim não confundimos o token Turnstile com aprovação final.
+    const captchaViewIsFresh = Boolean(
+      session.captchaView
+      && Number.isFinite(session.captchaViewAt)
+      && Date.now() - session.captchaViewAt < 5_000,
+    );
+    if ((!userInteractedWithCaptcha && session.captchaView)
+      || (userInteractedWithCaptcha && captchaViewIsFresh)) {
       captchaView = session.captchaView;
     } else if (challengeActive) {
       try {
@@ -766,7 +773,7 @@ app.get("/api/test-requests/:id", async (req, res) => {
           offsetY: clip ? clip.y : 0,
         };
         session.captchaView = captchaView;
-        session.captchaInteracted = false;
+        session.captchaViewAt = Date.now();
         console.info("FUTEX Cloudflare: tela de verificação capturada.", {
           jobId: req.params.id,
           challengeTab: Boolean(session.captchaPage && !session.captchaPage.isClosed()),
@@ -782,6 +789,7 @@ app.get("/api/test-requests/:id", async (req, res) => {
       }
     } else {
       session.captchaView = null;
+      session.captchaViewAt = null;
       session.captchaInteracted = false;
       busySessions.add(req.params.id);
       job = updateJob(req.params.id, {
@@ -860,6 +868,7 @@ app.post("/api/test-requests/:id/captcha-action", async (req, res) => {
     await captchaPage.mouse.click(x, y, { delay: 80 });
     session.captchaInteracted = true;
     session.captchaView = null;
+    session.captchaViewAt = null;
     session.startedAt = Date.now();
     return res.status(202).json(safeJob(job));
   } catch {

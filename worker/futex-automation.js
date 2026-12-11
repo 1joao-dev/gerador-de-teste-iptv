@@ -877,7 +877,25 @@ async function runFutexAutomation(session, payload, reportProgress) {
   // sem perder a página original da FUTEX que será retomada após a validação.
   if (session.widgetChallengeUrl) {
     const challengeUrl = session.widgetChallengeUrl;
-    const captchaPage = await session.context.newPage();
+
+    // Uma sessão só pode abrir um desafio Cloudflare. Se o widget continuar
+    // respondendo 403 depois da confirmação, encerra a tentativa em vez de
+    // criar novas páginas e prender o usuário em um ciclo de verificações.
+    if (session.cloudflareChallengePresented) {
+      return {
+        session,
+        result: {
+          status: "failed",
+          captchaRequired: false,
+          message: "A FUTEX voltou a bloquear o chat com HTTP 403 do Cloudflare mesmo após a verificação. A tentativa foi interrompida para evitar um loop. É necessário que a FUTEX libere o acesso do servidor ou forneça uma integração oficial.",
+        },
+      };
+    }
+
+    session.cloudflareChallengePresented = true;
+    const captchaPage = session.captchaPage && !session.captchaPage.isClosed()
+      ? session.captchaPage
+      : await session.context.newPage();
     captchaPage.setDefaultTimeout(12_000);
     session.captchaPage = captchaPage;
     await captchaPage.goto(challengeUrl, { waitUntil: "domcontentloaded", timeout: 35_000 });
@@ -1083,6 +1101,7 @@ export async function startFutexSession(payload, onProgress = () => {}) {
     widgetChallengeUrl: null,
     captchaPage: null,
     captchaInteracted: false,
+    cloudflareChallengePresented: false,
     captchaView: null,
     reportProgress: null,
   };
@@ -1171,6 +1190,12 @@ export async function isCloudflareChallenge(session) {
   return isCloudflareChallengeText(title + "\n" + text);
 }
 
+export async function hasCloudflareClearance(session) {
+  if (!session?.context) return false;
+  const cookies = await session.context.cookies("https://chatx.site").catch(() => []);
+  return cookies.some((cookie) => cookie?.name === "cf_clearance" && Boolean(cookie.value));
+}
+
 export async function resumeFutexAfterCloudflare(session) {
   if (!session || session.closed) throw new Error("A sessão da FUTEX não está mais ativa.");
 
@@ -1179,22 +1204,36 @@ export async function resumeFutexAfterCloudflare(session) {
   // para reutilizar o cookie do Cloudflare e continuar o formulário original.
   if (session.widgetChallengeUrl && session.payload) {
     if (await isCloudflareChallenge(session)) {
+      session.captchaInteracted = false;
       return {
         status: "needs_human",
         captchaRequired: true,
         message: "O Cloudflare ainda está aguardando a confirmação humana no domínio do chat. Conclua a verificação para continuar.",
       };
     }
+
+    // Não confunda o desaparecimento visual do desafio com a liberação real.
+    // Só retomamos o atendimento quando o Cloudflare emitir o cookie de acesso.
+    const clearanceGranted = await hasCloudflareClearance(session);
+    if (!clearanceGranted) {
+      session.captchaInteracted = false;
+      return {
+        status: "needs_human",
+        captchaRequired: true,
+        message: "A confirmação ainda não liberou o acesso ao chat da FUTEX. A verificação permanece na mesma sessão; conclua-a novamente. Nenhuma nova janela será aberta.",
+      };
+    }
+
     session.widgetChallengeUrl = null;
+    session.captchaView = null;
+    session.captchaInteracted = false;
     if (session.captchaPage && !session.captchaPage.isClosed()) {
       await session.captchaPage.close().catch(() => undefined);
     }
     session.captchaPage = null;
-    // A validação ocorreu no mesmo BrowserContext. Recarrega a FUTEX para que
-    // o script do chat tente novamente com o cookie recém-gerado.
-    await session.page.reload({ waitUntil: "domcontentloaded", timeout: 35_000 });
-    await session.page.waitForTimeout(2_000);
-    session.scope = session.page;
+
+    // runFutexAutomation já navega uma única vez para a FUTEX. Não faça um
+    // reload separado aqui: ele repetia a chamada bloqueada antes da retomada.
     const resumed = await runFutexAutomation(session, session.payload, session.reportProgress || (() => {}));
     return resumed.result;
   }

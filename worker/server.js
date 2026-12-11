@@ -614,7 +614,7 @@ app.post("/api/test-requests", async (req, res) => {
         sessions.set(id, session);
       }
       updateJob(id, result);
-      if (result.status === "completed" || (
+      if (result.status === "completed" || result.status === "failed" || (
         result.status === "needs_human"
         && !result.chatOptions?.length
         && result.captchaRequired !== true
@@ -793,7 +793,7 @@ app.get("/api/test-requests/:id", async (req, res) => {
         try {
           const result = await resumeFutexAfterCloudflare(session);
           updateJob(req.params.id, { ...result, manualChat: false });
-          if (result.status === "completed" || (
+          if (result.status === "completed" || result.status === "failed" || (
             result.status === "needs_human"
             && !result.chatOptions?.length
             && result.captchaRequired !== true
@@ -909,7 +909,7 @@ app.post("/api/test-requests/:id/chat", (req, res) => {
           ? await clickFutexChatOption(session, option)
           : await chooseFutexOptionAndInterpret(session, option);
       updateJob(req.params.id, { ...result, ...(job.manualChat ? { manualChat: true } : {}) });
-      if (result.status === "completed" || (
+      if (result.status === "completed" || result.status === "failed" || (
         result.status === "needs_human"
         && !result.chatOptions?.length
         && result.captchaRequired !== true
@@ -958,7 +958,7 @@ app.post("/api/test-requests/:id/app-confirmation", (req, res) => {
         ...result,
         appInstalled: req.body.installed,
       });
-      if (result.status === "completed" || (
+      if (result.status === "completed" || result.status === "failed" || (
         result.status === "needs_human"
         && !result.chatOptions?.length
         && result.captchaRequired !== true

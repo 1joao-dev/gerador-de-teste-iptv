@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isCloudflareChallengeText, isFutexChatReady } from "./futex-automation.js";
+import { hasCloudflareClearance, isCloudflareChallengeText, isFutexChatReady } from "./futex-automation.js";
 
 test("não considera a saudação nem o indicador de áudio como atendimento pronto", () => {
   assert.equal(isFutexChatReady({
@@ -69,4 +69,43 @@ test("detecta o desafio humano do Cloudflare antes da validação", () => {
 
 test("não mantém o desafio ativo depois que a FUTEX mostra Verificado", () => {
   assert.equal(isCloudflareChallengeText("VERIFICAÇÃO DE SEGURANÇA\nVerificado ✓"), false);
+});
+
+
+test("só considera a verificação liberada quando existe o cookie cf_clearance", async () => {
+  const session = {
+    context: {
+      cookies: async (url) => {
+        assert.equal(url, "https://chatx.site");
+        return [
+          { name: "__cf_bm", value: "session" },
+          { name: "cf_clearance", value: "clearance-token" },
+        ];
+      },
+    },
+  };
+
+  assert.equal(await hasCloudflareClearance(session), true);
+});
+
+test("não considera outros cookies como liberação do Cloudflare", async () => {
+  const session = {
+    context: {
+      cookies: async () => [{ name: "__cf_bm", value: "session" }],
+    },
+  };
+
+  assert.equal(await hasCloudflareClearance(session), false);
+});
+
+test("trata falha ao consultar cookies como verificação não liberada", async () => {
+  const session = {
+    context: {
+      cookies: async () => {
+        throw new Error("context unavailable");
+      },
+    },
+  };
+
+  assert.equal(await hasCloudflareClearance(session), false);
 });

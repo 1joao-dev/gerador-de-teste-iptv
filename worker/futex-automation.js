@@ -1103,6 +1103,7 @@ export async function startFutexSession(payload, onProgress = () => {}) {
     captchaInteracted: false,
     cloudflareChallengePresented: false,
     captchaView: null,
+    captchaViewAt: null,
     reportProgress: null,
   };
   const reportProgress = (message) => {

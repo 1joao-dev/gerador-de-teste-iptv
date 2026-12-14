@@ -55,7 +55,7 @@ jobs:
              worker/squarecloud.app \
              worker/README-SQUARECLOUD.md \
              dist/iptv-flow-worker/
-          (cd dist && zip -qr ../iptv-flow-worker-squarecloud.zip iptv-flow-worker)
+          (cd dist/iptv-flow-worker && zip -qr ../../iptv-flow-worker-squarecloud.zip .)
           unzip -l iptv-flow-worker-squarecloud.zip
 
       - name: Upload ZIP artifact

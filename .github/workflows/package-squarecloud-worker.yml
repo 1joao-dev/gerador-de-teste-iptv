@@ -1,0 +1,67 @@
+name: Package SquareCloud Worker
+
+on:
+  push:
+    branches:
+      - test/futex-cloudflare-recovery
+    paths:
+      - "worker/**"
+      - ".github/workflows/package-squarecloud-worker.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: worker/package.json
+
+      - name: Install worker dependencies
+        working-directory: worker
+        run: npm install --no-audit --no-fund
+
+      - name: Run tests
+        working-directory: worker
+        run: npm test
+
+      - name: Check JavaScript syntax
+        working-directory: worker
+        run: npm run check
+
+      - name: Prepare SquareCloud ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/iptv-flow-worker
+          cp worker/server.js \
+             worker/futex-automation.js \
+             worker/futex-parser.js \
+             worker/auth-store.js \
+             worker/secure-storage.js \
+             worker/job-lifecycle.js \
+             worker/futex-diagnostic.js \
+             worker/package.json \
+             worker/package-lock.json \
+             worker/.env.example \
+             worker/squarecloud.app \
+             worker/README-SQUARECLOUD.md \
+             dist/iptv-flow-worker/
+          (cd dist && zip -qr ../iptv-flow-worker-squarecloud.zip iptv-flow-worker)
+          unzip -l iptv-flow-worker-squarecloud.zip
+
+      - name: Upload ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: iptv-flow-worker-squarecloud
+          path: iptv-flow-worker-squarecloud.zip
+          if-no-files-found: error
+          retention-days: 7

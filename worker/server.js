@@ -729,7 +729,7 @@ app.get("/api/test-requests/:id", async (req, res) => {
         let challengeFrameCount = 0;
         for (const frame of captchaPage.frames()) {
           if (frame === captchaPage.mainFrame()) continue;
-          if (!/challenges\\.cloudflare\\.com/i.test(frame.url())) continue;
+          if (!/challenges\.cloudflare\.com/i.test(frame.url())) continue;
           if (!/turnstile|challenge-platform/i.test(frame.url())) continue;
           challengeFrameCount += 1;
 

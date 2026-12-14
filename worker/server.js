@@ -991,7 +991,7 @@ await loadJobs();
 await loadPushSubscriptions();
 await authStore.init();
 
-const server = app.listen(port, () => {
+const server = app.listen(port, "0.0.0.0", () => {
   console.log("IPTV Flow Worker listening on port " + port);
 });
 

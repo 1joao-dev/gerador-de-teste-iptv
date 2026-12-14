@@ -1,4 +1,5 @@
 import { chromium } from "playwright";
+import { execFileSync } from "node:child_process";
 import {
   extractRecommendedApp,
   extractResult,
@@ -25,9 +26,38 @@ const CHAT_INPUT = [
 
 let browserPromise;
 
+function getSystemChromiumPath() {
+  const configured = String(process.env.PLAYWRIGHT_EXECUTABLE_PATH || "").trim();
+  if (configured) return configured;
+
+  // SquareCloud fornece Chromium no runtime Node.js. No Railway/Docker,
+  // continuamos usando o Chromium instalado pelo Playwright.
+  for (const command of ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable"]) {
+    try {
+      const executable = execFileSync("which", [command], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
+      if (executable) return executable;
+    } catch {
+      // Tenta o próximo nome conhecido.
+    }
+  }
+  return undefined;
+}
+
 async function getBrowser() {
   if (!browserPromise) {
-    browserPromise = chromium.launch({ headless: HEADLESS });
+    const executablePath = getSystemChromiumPath();
+    browserPromise = chromium.launch({
+      headless: HEADLESS,
+      ...(executablePath ? { executablePath } : {}),
+    });
+    if (executablePath) {
+      console.info("IPTV Flow: usando Chromium do sistema em " + executablePath);
+    } else {
+      console.info("IPTV Flow: usando Chromium instalado pelo Playwright.");
+    }
   }
   try {
     return await browserPromise;

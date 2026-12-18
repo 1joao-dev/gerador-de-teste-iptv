@@ -79,8 +79,26 @@ export default async function handler(req, res) {
     });
 
     const body = await upstream.text();
+    const contentType = upstream.headers.get("content-type") || "";
+    const retryAfter = upstream.headers.get("retry-after");
+    if (upstream.status === 429 && retryAfter) res.setHeader("Retry-After", retryAfter);
+    // A página HTML de uma plataforma de hospedagem não é uma resposta da API.
+    // Nunca permita que o painel interprete essa página como um teste recebido.
+    if (!/application\/(?:[\w.+-]+\+)?json\b/i.test(contentType)) {
+      return res.status(upstream.status === 429 ? 429 : 502).json({
+        message: upstream.status === 429
+          ? "Limite temporário de consultas do serviço. Aguarde um instante."
+          : "O worker retornou uma resposta inesperada. Verifique a conexão do servidor.",
+      });
+    }
+    try {
+      const parsed = JSON.parse(body);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Formato inválido");
+    } catch {
+      return res.status(502).json({ message: "O worker retornou dados inválidos. Tente consultar novamente." });
+    }
     res.status(upstream.status);
-    res.setHeader("Content-Type", upstream.headers.get("content-type") || "application/json; charset=utf-8");
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
     res.setHeader("Cache-Control", "no-store");
     return res.send(body);
   } catch (error) {

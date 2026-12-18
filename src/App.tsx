@@ -344,8 +344,20 @@ function formatDate(value: string) {
   }).format(new Date(value));
 }
 
-function makeId() {
-  return globalThis.crypto?.randomUUID?.() ?? ("req-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8));
+const SERVER_REQUEST_STATUSES = new Set<RequestStatus>(["queued", "running", "awaiting_app", "needs_human", "completed", "failed"]);
+
+async function readTestRequestResponse(response: Response, expectedId?: string): Promise<TestRequest> {
+  const result = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(typeof result?.message === "string" ? result.message : "Não foi possível receber o status do serviço (HTTP " + response.status + ").");
+  }
+  if (!result || typeof result.id !== "string"
+    || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(result.id)
+    || (expectedId && result.id !== expectedId)
+    || !SERVER_REQUEST_STATUSES.has(result.status)) {
+    throw new Error("O serviço retornou uma solicitação inválida. Confira o histórico antes de gerar outro teste.");
+  }
+  return result as TestRequest;
 }
 
 function statusLabel(status: RequestStatus) {
@@ -550,6 +562,7 @@ function App() {
   const [confirmingApp, setConfirmingApp] = useState(false);
   const [selectingFutexOption, setSelectingFutexOption] = useState<string | null>(null);
   const [refreshingFlow, setRefreshingFlow] = useState(false);
+  const [flowPollError, setFlowPollError] = useState<{ id: string; message: string } | null>(null);
   const [workerHealth, setWorkerHealth] = useState<"checking" | "online" | "offline">("checking");
   const [workerAutomationEnabled, setWorkerAutomationEnabled] = useState(false);
   const [diagnosingFutex, setDiagnosingFutex] = useState(false);
@@ -719,6 +732,7 @@ function App() {
       headers,
       credentials: "same-origin",
       cache: "no-store",
+      signal: options.signal ?? AbortSignal.timeout(55_000),
     }).then((response) => {
       if (response.status === 401) {
         setAuthState("unauthenticated");
@@ -1322,21 +1336,22 @@ function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ customerName, contact, device, brand }),
       });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.message || "Não foi possível iniciar a geração do teste.");
-      const request: TestRequest = {
-        id: result.id ?? makeId(),
+      const result = await readTestRequestResponse(response);
+      const request = normalizeTestRequest({
+        ...result,
         customerName, contact, device, brand,
-        status: result.status || "queued",
         createdAt: result.createdAt || new Date().toISOString(),
-        message: result.message || "Solicitação recebida. Conectando ao sistema FUTEX.",
-      };
-      setRequests((current) => [request, ...current]);
+      });
+      setRequests((current) => [request, ...current.filter((item) => item.id !== request.id)]);
+      setFlowPollError(null);
       setFlowRequest(request);
-      setFlowStage("waiting");
+      setFlowStage(hasTestResult(request) ? "result" : request.status === "awaiting_app" && request.recommendedApp ? "install" : "waiting");
       setToast("Solicitação enviada. O IPTV Flow está processando seu teste.");
     } catch (error) {
-      setToast(error instanceof Error ? error.message : "Falha ao iniciar a solicitação.");
+      const message = error instanceof Error && !["TimeoutError", "AbortError"].includes(error.name)
+        ? error.message : "O serviço demorou para responder. Confira o histórico antes de gerar outro teste.";
+      setToast(message);
+      void refreshHistory(true);
     } finally {
       setSubmitting(false);
     }
@@ -1456,8 +1471,8 @@ function App() {
     if (!silent) setRefreshingFlow(true);
     try {
       const response = await apiRequest("/api/test-requests/" + encodeURIComponent(flowRequest.id));
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.message || "Não foi possível consultar o andamento.");
+      const result = await readTestRequestResponse(response, flowRequest.id);
+      setFlowPollError((current) => current?.id === flowRequest.id ? null : current);
       const updated = normalizeTestRequest({
         ...flowRequest,
         ...result,
@@ -1473,7 +1488,10 @@ function App() {
       else setFlowStage("waiting");
       if (!silent) setToast("Status atualizado.");
     } catch (error) {
-      if (!silent) setToast(error instanceof Error ? error.message : "Falha ao consultar o andamento.");
+      const message = error instanceof Error && !["TimeoutError", "AbortError"].includes(error.name)
+        ? error.message : "O serviço demorou para responder. Consulte o status novamente.";
+      setFlowPollError({ id: flowRequest.id, message });
+      if (!silent) setToast(message);
     } finally {
       refreshFlowInFlightRef.current = false;
       if (!silent) setRefreshingFlow(false);
@@ -1488,7 +1506,10 @@ function App() {
     const normalPending = ["queued", "running", "awaiting_app"].includes(flowRequest?.status || "");
     const cloudflareNeedsImage = cloudflarePending && !flowRequest?.captchaView?.image;
     if (!API_BASE_URL || !flowRequest || !["waiting", "install"].includes(flowStage) || (!normalPending && !cloudflareNeedsImage)) return;
-    const interval = window.setInterval(() => { void refreshFlowRequest(true); }, 5_000);
+    // O rate limit do worker continua intacto; diminua a frequência de consultas
+    // quando o cliente estiver aguardando uma resposta normal ou a instalação.
+    const pollInterval = cloudflareNeedsImage ? 5_000 : flowRequest.status === "awaiting_app" ? 15_000 : 10_000;
+    const interval = window.setInterval(() => { void refreshFlowRequest(true); }, pollInterval);
     return () => window.clearInterval(interval);
   }, [flowRequest?.id, flowRequest?.status, flowRequest?.captchaRequired, flowRequest?.message, flowRequest?.captchaView?.image, flowStage]);
 
@@ -1673,6 +1694,7 @@ function App() {
 
   function resumeRequest(request: TestRequest) {
     const normalized = normalizeTestRequest(request);
+    setFlowPollError(null);
     setFlowRequest(normalized);
     setFlowStage(hasTestResult(normalized) ? "result" : normalized.status === "awaiting_app" ? "install" : "waiting");
     setSelectedRequest(null);
@@ -2112,6 +2134,7 @@ function App() {
                   </section>
                 ) : (
                   <section className="panel flow-state-panel">
+                    {flowRequest && flowPollError?.id === flowRequest.id && <p className="detail-message" role="alert"><strong>Não foi possível atualizar o atendimento:</strong> {flowPollError.message} A solicitação permanece no histórico.</p>}
                     {flowStage === "install" && flowRequest && (
                       <>
                         <div className="flow-state-heading"><span className="step-number">04</span><div><h3>Aplicativo recomendado</h3><p>Esta é a etapa de instalação mostrada pela FUTEX.</p></div><StatusPill status="awaiting_app" /></div>
@@ -2125,7 +2148,7 @@ function App() {
                     {flowStage === "waiting" && flowRequest && (
                       <>
                         <div className="flow-state-heading"><span className="step-number">04</span><div><h3>Solicitação em andamento</h3><p>Os dados foram enviados ao serviço de automação.</p></div><StatusPill status={flowRequest.status} /></div>
-                        <div className="waiting-state"><span className="waiting-state-icon"><LoaderCircle size={25} className="spin" /></span><strong>{flowRequest.status === "needs_human" ? "Ação manual necessária" : flowRequest.status === "failed" ? "Não foi possível concluir" : "Aguardando resposta da FUTEX"}</strong><p>{flowRequest.message || "Quando a FUTEX indicar o aplicativo ou retornar os dados do teste, eles aparecerão aqui."}</p>{flowRequest.device === "Computador" && flowRequest.status === "needs_human" && <p className="detail-message">Sem um endereço de portal ou credenciais válidas, ainda não há como entrar no IPTV pelo PC.</p>}</div>
+                        <div className="waiting-state"><span className="waiting-state-icon">{flowRequest.status === "failed" ? <X size={25} /> : flowRequest.status === "needs_human" || flowPollError?.id === flowRequest.id ? <CircleHelp size={25} /> : <LoaderCircle size={25} className="spin" />}</span><strong>{flowRequest.status === "needs_human" ? "Ação manual necessária" : flowRequest.status === "failed" ? "Não foi possível concluir" : "Aguardando resposta da FUTEX"}</strong><p>{flowRequest.message || "Quando a FUTEX indicar o aplicativo ou retornar os dados do teste, eles aparecerão aqui."}</p>{flowRequest.device === "Computador" && flowRequest.status === "needs_human" && <p className="detail-message">Sem um endereço de portal ou credenciais válidas, ainda não há como entrar no IPTV pelo PC.</p>}</div>
                         {(flowRequest.captchaRequired || (flowRequest.status === "needs_human" && /cloudflare|verifica[cç][aã]o humana/i.test(flowRequest.message || ""))) && <div className="cloudflare-panel">
                           <div className="cloudflare-panel-heading"><ShieldCheck size={18} /><div><strong>Verificação humana do Cloudflare</strong><p>A FUTEX pediu uma confirmação de segurança. Toque no desafio abaixo para validar nesta mesma sessão.</p></div></div>
                           {flowRequest.captchaView?.image

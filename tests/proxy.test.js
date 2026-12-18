@@ -180,7 +180,7 @@ test("only signed administrator sessions can run diagnostics", async (t) => {
   let forwardedUrl = "";
   globalThis.fetch = async (url) => {
     forwardedUrl = String(url);
-    return new Response(JSON.stringify({ diagnostic: true }), { status: 200 });
+    return new Response(JSON.stringify({ diagnostic: true }), { status: 200, headers: { "Content-Type": "application/json" } });
   };
   const allowed = mockResponse();
   await handler({
@@ -190,4 +190,39 @@ test("only signed administrator sessions can run diagnostics", async (t) => {
   }, allowed);
   assert.equal(allowed.statusCode, 200);
   assert.equal(forwardedUrl, "https://worker.example/api/diagnostics/futex");
+});
+
+test("proxy rejects a hosting HTML page instead of accepting it as a test", async (t) => {
+  const original = { ...process.env };
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    for (const key of ["APP_ACCESS_CODE", "APP_SESSION_SECRET", "ADMIN_USERNAME", "WORKER_API_URL", "WORKER_API_TOKEN", "NODE_ENV"]) {
+      if (original[key] === undefined) delete process.env[key];
+      else process.env[key] = original[key];
+    }
+    globalThis.fetch = originalFetch;
+  });
+  const token = configureAuth("user", "cliente01");
+  process.env.WORKER_API_URL = "https://worker.example";
+  process.env.WORKER_API_TOKEN = "token-interno-do-worker";
+  const request = { method: "GET", query: { path: "/api/health" }, headers: { cookie: "__Host-iptvflow_admin=" + token } };
+
+  globalThis.fetch = async () => new Response("<html>Worker offline</html>", { status: 200, headers: { "Content-Type": "text/html" } });
+  const html = mockResponse();
+  await handler(request, html);
+  assert.equal(html.statusCode, 502);
+  assert.match(html.body.message, /resposta inesperada/);
+
+  globalThis.fetch = async () => new Response("not json", { status: 200, headers: { "Content-Type": "application/json" } });
+  const malformed = mockResponse();
+  await handler(request, malformed);
+  assert.equal(malformed.statusCode, 502);
+  assert.match(malformed.body.message, /dados inválidos/);
+
+  globalThis.fetch = async () => new Response("Too many requests", { status: 429, headers: { "Retry-After": "30" } });
+  const limited = mockResponse();
+  await handler(request, limited);
+  assert.equal(limited.statusCode, 429);
+  assert.equal(limited.headers["retry-after"], "30");
+  assert.match(limited.body.message, /Limite temporário/);
 });

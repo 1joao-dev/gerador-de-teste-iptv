@@ -194,6 +194,10 @@ function updateJob(id, patch) {
   if (!current) return undefined;
   const next = { ...current, ...patch, updatedAt: new Date().toISOString() };
   jobs.set(id, next);
+  if (current.status !== next.status) {
+    // Não registre nome, contato, conteúdo da conversa nem credenciais.
+    console.info("IPTV Flow: status do atendimento", { jobId: id, from: current.status, to: next.status });
+  }
   void persistJobs();
   if (["completed", "failed"].includes(next.status) && current.status !== next.status) void notifyJobOwner(next);
   return next;
@@ -246,6 +250,7 @@ app.use(rateLimit({
   max: 30,
   standardHeaders: true,
   legacyHeaders: false,
+  message: { message: "Muitas consultas ao worker. Aguarde um instante antes de atualizar." },
 }));
 
 app.get("/health", (_req, res) => {
@@ -927,10 +932,13 @@ app.post("/api/test-requests/:id/chat", (req, res) => {
       }
     } catch (error) {
       updateJob(req.params.id, {
-        status: "running",
-        manualChat: true,
-        message: error instanceof Error ? error.message : "Não foi possível enviar a resposta à FUTEX.",
+        status: "failed",
+        chatOptions: [],
+        captchaRequired: false,
+        message: "Não foi possível confirmar o envio da resposta à FUTEX. Verifique se o atendimento foi concluído antes de iniciar outro.",
+        internalError: String(error),
       });
+      closeSessionForJob(req.params.id, session);
     } finally {
       busySessions.delete(req.params.id);
     }

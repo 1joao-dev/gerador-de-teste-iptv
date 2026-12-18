@@ -204,6 +204,7 @@ type TestRequest = {
   brand: string;
   status: RequestStatus;
   createdAt: string;
+  source?: "assisted";
   username?: string;
   password?: string;
   code?: string;
@@ -231,6 +232,10 @@ const DEVICE_OPTIONS = [
   { value: "Fire Stick", detail: "Amazon Fire TV", icon: RadioTower },
   { value: "Xbox", detail: "Console Xbox", icon: Gamepad2 },
 ] as const;
+
+const ASSISTED_FIELDS = ["Código de acesso", "Usuário", "Senha", "Servidor", "Lista M3U", "Link de acesso", "MAC", "PIN", "Chave"] as const;
+const FUTEX_OFFICIAL_URL = "https://futex.com.br/teste/";
+const emptyAssistedFields = (): AccessDetail[] => [{ label: "Código de acesso", value: "" }];
 
 const BRAND_OPTIONS = ["Samsung", "LG", "TCL", "Sony", "Philips", "Panasonic", "Philco", "AOC", "Roku", "Outra"];
 const DEVICE_BRAND_DEFAULTS: Record<string, string> = {
@@ -565,6 +570,16 @@ function App() {
   const [flowPollError, setFlowPollError] = useState<{ id: string; message: string } | null>(null);
   const [workerHealth, setWorkerHealth] = useState<"checking" | "online" | "offline">("checking");
   const [workerAutomationEnabled, setWorkerAutomationEnabled] = useState(false);
+  const [workerAssistedEnabled, setWorkerAssistedEnabled] = useState(false);
+  const [generationMode, setGenerationMode] = useState<"automatic" | "assisted">("automatic");
+  const [assistedFields, setAssistedFields] = useState<AccessDetail[]>(emptyAssistedFields);
+  const [assistedApp, setAssistedApp] = useState("");
+  const [assistedDuration, setAssistedDuration] = useState("");
+  const [assistedConfirmed, setAssistedConfirmed] = useState(false);
+  const assistedImportIdRef = useRef<string | null>(null);
+  const assistedAccountRef = useRef(0);
+  const [assistedError, setAssistedError] = useState("");
+
   const [diagnosingFutex, setDiagnosingFutex] = useState(false);
   const [futexDiagnostic, setFutexDiagnostic] = useState("");
   const [pushEnabled, setPushEnabled] = useState(false);
@@ -735,6 +750,9 @@ function App() {
       signal: options.signal ?? AbortSignal.timeout(55_000),
     }).then((response) => {
       if (response.status === 401) {
+        assistedAccountRef.current += 1;
+        clearAssistedDraft();
+        setSubmitting(false);
         setAuthState("unauthenticated");
         setLoginPassword("");
       }
@@ -775,7 +793,20 @@ function App() {
     setAccountSwitcherOpen(false);
   }
 
+  function clearAssistedDraft() {
+    setAssistedFields(emptyAssistedFields());
+    setAssistedApp("");
+    setAssistedDuration("");
+    setAssistedConfirmed(false);
+    setAssistedError("");
+    assistedImportIdRef.current = null;
+  }
+
   function clearAccountWorkspace() {
+    assistedAccountRef.current += 1;
+    clearAssistedDraft();
+    setGenerationMode("automatic");
+    setSubmitting(false);
     setRequests([]);
     setSelectedRequest(null);
     setFlowRequest(null);
@@ -1015,6 +1046,10 @@ function App() {
   }
 
   async function handleLogout() {
+    assistedAccountRef.current += 1;
+    clearAssistedDraft();
+    setGenerationMode("automatic");
+    setSubmitting(false);
     try {
       await fetch("/api/auth/logout", {
         method: "POST",
@@ -1193,10 +1228,12 @@ function App() {
       if (!response.ok) throw new Error(health.message || "Worker indisponível.");
       setWorkerHealth("online");
       setWorkerAutomationEnabled(health.automationEnabled === true);
+      setWorkerAssistedEnabled(health.assistedImportEnabled === true);
       if (!silent) setToast("Conexão com o worker verificada.");
     } catch (error) {
       setWorkerHealth("offline");
       setWorkerAutomationEnabled(false);
+      setWorkerAssistedEnabled(false);
       if (!silent) setToast(error instanceof Error ? error.message : "Não foi possível conectar ao worker.");
     }
   }
@@ -1310,6 +1347,78 @@ function App() {
     });
   }
 
+  function startAssistedMode(request?: TestRequest) {
+    if (request) {
+      const brand = request.brand || "";
+      const knownBrand = BRAND_OPTIONS.includes(brand);
+      setForm({
+        customerName: request.customerName || "",
+        contact: request.contact || "",
+        device: DEVICE_OPTIONS.some((option) => option.value === request.device) ? request.device : "",
+        brand: knownBrand ? brand : brand ? "Outra" : "",
+        brandOther: knownBrand ? "" : brand,
+      });
+    }
+    clearAssistedDraft();
+    setFlowPollError(null);
+    setGenerationMode("assisted");
+    setFlowRequest(null);
+    setFlowStage("form");
+    setSelectedRequest(null);
+    setPage("new");
+  }
+
+  function addAssistedField() {
+    setAssistedFields((current) => {
+      const next = ASSISTED_FIELDS.find((label) => !current.some((item) => item.label === label));
+      return next ? [...current, { label: next, value: "" }] : current;
+    });
+  }
+
+  async function saveAssistedRequest(data: Pick<TestRequest, "customerName" | "contact" | "device" | "brand">) {
+    if (!workerAssistedEnabled || workerHealth !== "online") {
+      setAssistedError("O serviço de registro ainda está indisponível. Verifique a conexão e tente novamente.");
+      return;
+    }
+    const accessDetails = assistedFields.filter((field) => field.value.trim()).map((field) => ({ ...field, value: field.value.trim() }));
+    if (!assistedConfirmed || !accessDetails.length) {
+      setAssistedError("Informe os dados recebidos e confirme que tem autorização para registrá-los.");
+      return;
+    }
+    setSubmitting(true);
+    setAssistedError("");
+    const accountVersion = assistedAccountRef.current;
+    if (!assistedImportIdRef.current) assistedImportIdRef.current = crypto.randomUUID();
+    try {
+      const response = await apiRequest("/api/test-requests/import", {
+        method: "POST",
+        body: JSON.stringify({
+          ...data, importId: assistedImportIdRef.current,
+          accessDetails, recommendedApp: assistedApp.trim(), duration: assistedDuration.trim(),
+          confirmed: assistedConfirmed,
+        }),
+      });
+      const result = await readTestRequestResponse(response);
+      if (result.source !== "assisted" || result.status !== "completed" || !hasTestResult(result)) {
+        throw new Error("O servidor não confirmou o registro. Confira o histórico antes de tentar novamente.");
+      }
+      if (accountVersion !== assistedAccountRef.current) return;
+      setRequests((current) => [result, ...current.filter((item) => item.id !== result.id)]);
+      setFlowPollError(null);
+      setFlowRequest(result);
+      setFlowStage("result");
+      clearAssistedDraft();
+      setToast("Teste registrado no histórico.");
+    } catch (error) {
+      if (accountVersion !== assistedAccountRef.current) return;
+      const message = error instanceof Error && !["TimeoutError", "AbortError"].includes(error.name)
+        ? error.message : "O serviço demorou. Confira o histórico ou tente salvar novamente.";
+      setAssistedError(message);
+    } finally {
+      if (accountVersion === assistedAccountRef.current) setSubmitting(false);
+    }
+  }
+
   async function submitRequest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const customerName = form.customerName.trim();
@@ -1323,6 +1432,10 @@ function App() {
     if (phoneDigits.length < 10 || phoneDigits.length > 11) { setToast("Informe um WhatsApp válido com DDD."); return; }
     if (!device) { setToast("Selecione onde você vai assistir."); return; }
     if (requiresBrand && !brand) { setToast("Selecione a marca do aparelho."); return; }
+    if (generationMode === "assisted") {
+      await saveAssistedRequest({ customerName, contact, device, brand });
+      return;
+    }
     if (!automationReady) {
       setToast(workerHealth === "offline" ? "Worker offline. Verifique o servidor de automação." : "A automação ainda não está ativa no servidor.");
       return;
@@ -1695,6 +1808,7 @@ function App() {
   function resumeRequest(request: TestRequest) {
     const normalized = normalizeTestRequest(request);
     setFlowPollError(null);
+    setGenerationMode(normalized.source === "assisted" ? "assisted" : "automatic");
     setFlowRequest(normalized);
     setFlowStage(hasTestResult(normalized) ? "result" : normalized.status === "awaiting_app" ? "install" : "waiting");
     setSelectedRequest(null);
@@ -2083,13 +2197,21 @@ function App() {
           {page === "new" && (
             <section className="page-section">
               <div className="page-heading">
-                <div><div className="eyebrow"><Zap size={13} /> NOVO TESTE</div><h1>Gerar teste</h1><p>Preencha os dados abaixo e receba o resultado aqui mesmo.</p></div>
+                <div><div className="eyebrow"><Zap size={13} /> NOVO TESTE</div><h1>Gerar teste</h1><p>Escolha a geração automática ou registre um teste recebido no site oficial.</p></div>
                 <button className="back-button" onClick={() => navigate("overview")}>Voltar ao painel</button>
               </div>
               <div className="new-test-layout">
                 {flowStage === "form" ? (
                   <section className="panel request-form flow-form-panel">
-                    <form onSubmit={submitRequest}>
+                    <form onSubmit={submitRequest} autoComplete={generationMode === "assisted" ? "off" : undefined}>
+                      <div className="generation-mode" role="group" aria-label="Modo de atendimento">
+                        <button type="button" aria-pressed={generationMode === "automatic"} disabled={submitting} className={generationMode === "automatic" ? "selected" : ""} onClick={() => setGenerationMode("automatic")}><Zap size={19}/><span><strong>Automático</strong><small>Atendimento pelo servidor</small></span></button>
+                        <button type="button" aria-pressed={generationMode === "assisted"} disabled={submitting} className={generationMode === "assisted" ? "selected" : ""} onClick={() => setGenerationMode("assisted")}><UserRound size={19}/><span><strong>Assistido</strong><small>Teste no site oficial</small></span></button>
+                      </div>
+                      {generationMode === "assisted" && <div className="assisted-callout">
+                        <div><strong>Gere seu teste direto na FUTEX</strong><p>Abra o site em outra aba, conclua o atendimento e volte aqui com os dados recebidos.</p></div>
+                        <a className="secondary-button" href={FUTEX_OFFICIAL_URL} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"><ArrowUpRight size={16}/> Abrir FUTEX</a>
+                      </div>}
                       <div className="form-section-heading"><span className="step-number">01</span><div><h3>Seus dados</h3><p>Precisamos dessas informações para solicitar seu teste.</p></div></div>
                       <div className="form-grid two-columns">
                         <label className="field"><span>Nome completo</span><input value={form.customerName} onChange={(event) => updateForm("customerName", event.target.value)} placeholder="Como podemos te chamar?" autoComplete="name" maxLength={100} required /></label>
@@ -2121,15 +2243,35 @@ function App() {
                         </div>
                         {form.brand === "Outra" && <label className="field other-brand-field"><span>Digite a marca</span><input value={form.brandOther} onChange={(event) => updateForm("brandOther", event.target.value)} placeholder="Ex.: Hisense, Toshiba..." maxLength={60} required /></label>}
                       </>}
+                      {generationMode === "assisted" && <>
+                        <div className="form-separator"/>
+                        <div className="form-section-heading"><span className="step-number">04</span><div><h3>Dados recebidos da FUTEX</h3><p>Adicione somente os campos que apareceram no seu teste.</p></div></div>
+                        <div className="assisted-fields">
+                          {assistedFields.map((field, index) => <div key={index} className="assisted-field-row">
+                            <label className="field"><span>Tipo de dado</span><select disabled={submitting} value={field.label} onChange={(event) => setAssistedFields((current) => current.map((item, i) => i === index ? {...item, label: event.target.value} : item))}>
+                              {ASSISTED_FIELDS.map((label) => <option key={label} value={label} disabled={assistedFields.some((item, i) => i !== index && item.label === label)}>{label}</option>)}</select></label>
+                            <label className="field"><span>Valor recebido</span><input value={field.value} disabled={submitting} onChange={(event) => setAssistedFields((current) => current.map((item, i) => i === index ? {...item, value: event.target.value} : item))} placeholder="Cole o valor recebido" maxLength={4096} autoComplete="off" autoCapitalize="none" spellCheck={false}/></label>
+                            <button type="button" className="secondary-button assisted-remove" disabled={submitting || assistedFields.length === 1} onClick={() => setAssistedFields((current) => current.filter((_, i) => i !== index))} aria-label="Remover campo"><Trash2 size={15}/></button>
+                          </div>)}
+                          <button className="secondary-button assisted-add" type="button" disabled={submitting || assistedFields.length >= ASSISTED_FIELDS.length} onClick={addAssistedField}><Plus size={15}/> Adicionar outro campo</button>
+                        </div>
+                        <div className="form-grid two-columns assisted-extra">
+                          <label className="field"><span>Aplicativo (opcional)</span><input value={assistedApp} onChange={(event) => setAssistedApp(event.target.value)} maxLength={80} placeholder="Ex.: Uniplay"/></label>
+                          <label className="field"><span>Duração informada (opcional)</span><input value={assistedDuration} onChange={(event) => setAssistedDuration(event.target.value)} maxLength={40} placeholder="Ex.: 6 horas"/></label>
+                        </div>
+                        <label className="assisted-consent"><input type="checkbox" checked={assistedConfirmed} onChange={(event) => setAssistedConfirmed(event.target.checked)} required disabled={submitting}/><span>Confirmo que recebi esses dados no atendimento oficial e tenho autorização para registrá-los.</span></label>
+                        {assistedError && <p role="alert" className="detail-message assisted-error">{assistedError}</p>}
+                      </>}
                       <div className="form-submit-footer">
-                        <div className="form-trust-note"><ShieldCheck size={16} /><span><strong>Seus dados protegidos</strong><small>O teste é solicitado diretamente ao sistema FUTEX.</small></span></div>
-                        <button className="primary-button generate-button" type="submit" disabled={submitting || !automationReady}>
-                          {submitting ? <LoaderCircle className="spin" size={17} /> : <Zap size={17} />}
-                          {submitting ? "Enviando solicitação..." : "Gerar teste grátis"}
+                        <div className="form-trust-note"><ShieldCheck size={16} /><span><strong>Seus dados protegidos</strong><small>{generationMode === "assisted" ? "Os dados serão salvos no histórico, sem nova solicitação à FUTEX." : "O teste é solicitado diretamente ao sistema FUTEX."}</small></span></div>
+                        <button className="primary-button generate-button" type="submit" disabled={submitting || (generationMode === "assisted" ? workerHealth !== "online" || !workerAssistedEnabled : !automationReady)}>
+                          {submitting ? <LoaderCircle className="spin" size={17} /> : generationMode === "assisted" ? <Check size={17}/> : <Zap size={17} />}
+                          {submitting ? (generationMode === "assisted" ? "Salvando..." : "Enviando solicitação...") : generationMode === "assisted" ? "Salvar teste no histórico" : "Gerar teste grátis"}
                           {!submitting && <ArrowRight size={16} />}
                         </button>
                       </div>
-                      {!automationReady && <p className="form-availability-note">{workerHealth === "checking" ? "Verificando conexão com o serviço..." : workerHealth === "offline" ? "Serviço temporariamente indisponível. Tente novamente mais tarde." : "A geração será liberada quando a integração estiver ativa."}</p>}
+                      {generationMode === "automatic" && !automationReady && <p className="form-availability-note">{workerHealth === "checking" ? "Verificando conexão com o serviço..." : workerHealth === "offline" ? "Serviço temporariamente indisponível. Tente novamente mais tarde." : "A geração será liberada quando a integração estiver ativa."}</p>}
+                      {generationMode === "assisted" && (!workerAssistedEnabled || workerHealth !== "online") && <p className="form-availability-note">O registro ficará disponível quando o serviço estiver conectado e atualizado.</p>}
                     </form>
                   </section>
                 ) : (
@@ -2158,20 +2300,21 @@ function App() {
                           <button className="secondary-button" type="button" onClick={() => void refreshFlowRequest(true)} disabled={refreshingFlow}>{refreshingFlow ? <LoaderCircle size={14} className="spin" /> : <RefreshCw size={14} />} Atualizar verificação</button>
                         </div>}
                         {flowRequest.chatOptions && flowRequest.chatOptions.length > 0 && <div className="flow-question"><strong>Escolha uma opção para continuar</strong><p>Estas são as opções que a própria FUTEX apresentou para este aparelho.</p><div className="choice-chips">{flowRequest.chatOptions.map((option) => <button type="button" className="choice-chip" key={option} disabled={Boolean(selectingFutexOption) || flowRequest.status === "running"} onClick={() => void chooseFutexOption(option)}>{selectingFutexOption === option ? <LoaderCircle size={13} className="spin" /> : null}{option}</button>)}</div></div>}
+                        {flowRequest.status === "failed" && <div className="assisted-callout"><div><strong>Continue pelo modo assistido</strong><p>Se o atendimento oficial estiver disponível no seu navegador, você pode registrar os dados recebidos aqui.</p></div><button type="button" className="primary-button" onClick={() => startAssistedMode(flowRequest)}><UserRound size={16}/> Usar modo assistido</button></div>}
                         <div className="flow-wait-actions"><button className="secondary-button" type="button" onClick={() => void refreshFlowRequest()} disabled={refreshingFlow}>{refreshingFlow ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />} Atualizar status</button><button className="back-button" type="button" onClick={() => { setFlowStage("form"); setFlowRequest(null); }}>Voltar ao formulário</button></div>
                       </>
                     )}
                     {flowStage === "result" && flowRequest && (
                       <>
-                        <div className="flow-state-heading"><span className="step-number">05</span><div><h3>{flowRequest.resultTitle || "Teste gerado com sucesso"}</h3><p>Confira os dados retornados pela FUTEX para este dispositivo.</p></div><StatusPill status="completed" /></div>
-                        <div className="success-duration"><CheckCircle2 size={19} /><div><strong>Teste ativo</strong><span>{flowRequest.duration || "6 horas"} de duração</span></div></div>
+                        <div className="flow-state-heading"><span className="step-number">05</span><div><h3>{flowRequest.resultTitle || "Teste gerado com sucesso"}</h3><p>{flowRequest.source === "assisted" ? "Confira os dados que você registrou." : "Confira os dados retornados pela FUTEX para este dispositivo."}</p></div><StatusPill status="completed" /></div>
+                        <div className="success-duration"><CheckCircle2 size={19} /><div><strong>{flowRequest.source === "assisted" ? "Registro salvo" : "Teste ativo"}</strong><span>{flowRequest.source === "assisted" ? (flowRequest.duration ? "Duração informada: " + flowRequest.duration : "Validade não verificada pelo IPTV Flow") : (flowRequest.duration || "6 horas") + " de duração"}</span></div></div>
                         {flowRequest.recommendedApp && <div className="result-app-label">Aplicativo: <strong>{flowRequest.recommendedApp}</strong></div>}
                         <div className="credential-grid">
                           {getAccessDetails(flowRequest).map((detail, index) => <div className="credential-card" key={detail.label + "-" + index}><span>{detail.label}</span><strong>{detail.value}</strong><button type="button" onClick={() => void copyValue(detail.label, detail.value)}><Copy size={13} /> Copiar</button></div>)}
                         </div>
                         {getAccessDetails(flowRequest).length > 0 && <button className="primary-button copy-all-button" type="button" onClick={() => void copyResult(flowRequest)}><Copy size={15} /> Copiar todos os dados</button>}
-                        {flowRequest.device === "Computador" && <PcAccessGuide request={flowRequest} />}
-                        <div className="result-note"><Clock3 size={16} /><p>Seu teste foi gerado pelo sistema FUTEX. Copie as credenciais e informe no aplicativo indicado. Tudo fica organizado no histórico do IPTV Flow.</p></div>
+                        {flowRequest.device === "Computador" && flowRequest.source !== "assisted" && <PcAccessGuide request={flowRequest} />}
+                        <div className="result-note"><Clock3 size={16} /><p>{flowRequest.source === "assisted" ? "Os dados informados foram salvos. Confira o acesso e a validade diretamente com a FUTEX." : "Seu teste foi gerado pelo sistema FUTEX. Copie as credenciais e informe no aplicativo indicado. Tudo fica organizado no histórico do IPTV Flow."}</p></div>
                         <button className="back-button" type="button" onClick={() => { setFlowStage("form"); setFlowRequest(null); setPage("history"); }}>Concluir e abrir histórico</button>
                       </>
                     )}
@@ -2179,8 +2322,10 @@ function App() {
                 )}
 
                 <aside className="new-test-aside">
+                  {generationMode === "assisted" ? <div className="panel summary-card"><div className="summary-top"><span className="summary-icon"><UserRound size={17}/></span><span>MODO ASSISTIDO</span></div><h3>Atendimento no site oficial</h3><div className="summary-items"><div><span>Etapa 01</span><strong>Abra a FUTEX</strong></div><div><span>Etapa 02</span><strong>Receba os dados</strong></div><div><span>Etapa 03</span><strong>Registre no histórico</strong></div></div><div className="summary-foot"><ShieldCheck size={15}/><span>O IPTV Flow não gera nem valida o acesso no modo assistido.</span></div></div> : <>
                   <div className="panel summary-card"><div className="summary-top"><span className="summary-icon"><Sparkles size={17} /></span><span>RESUMO</span></div><h3>Teste grátis de 6 horas</h3><p>Uma experiência simples, com a tecnologia original da FUTEX trabalhando em segundo plano.</p><div className="summary-items"><div><span>Etapa 01</span><strong>Seus dados</strong></div><div><span>Etapa 02</span><strong>Processamento FUTEX</strong></div><div><span>Etapa 03</span><strong>Credenciais na tela</strong></div></div><div className="summary-foot"><ShieldCheck size={15} /><span>Você não precisa abrir o site da FUTEX. O resultado aparece aqui no IPTV Flow.</span></div></div>
                   <div className="info-card"><div className="info-card-icon"><CircleHelp size={18} /></div><div><strong>Como funciona</strong><p>Você preenche o formulário do IPTV Flow. Nosso serviço envia os dados ao atendimento original da FUTEX, acompanha a geração e traz as credenciais para esta tela.</p></div></div>
+                  </>}
                 </aside>
               </div>
             </section>
@@ -2197,7 +2342,7 @@ function App() {
                 {filteredRequests.length === 0 ? <div className="empty-state history-empty"><div className="empty-icon"><Search size={22} /></div><strong>{requests.length ? "Nenhum resultado encontrado" : "Seu histórico está vazio"}</strong><p>{requests.length ? "Tente buscar por outro termo." : "As solicitações criadas aparecerão aqui."}</p>{!requests.length && <button className="secondary-button" onClick={() => navigate("new")}><Plus size={15} /> Criar solicitação</button>}</div> : (
                   <div className="table-wrap"><table><thead><tr><th>CLIENTE / ID</th><th>DISPOSITIVO</th><th>CELULAR</th><th>DATA</th><th>STATUS</th><th /></tr></thead><tbody>
                     {filteredRequests.map((request) => [
-                       <tr key={request.id} onClick={() => setSelectedRequest((current) => current?.id === request.id ? null : request)} className={`clickable-row ${selectedRequest?.id === request.id ? "selected-row" : ""}`}><td><strong>{request.customerName || "Sem identificação"}</strong><small>{request.id.slice(0, 13)}</small></td><td>{request.brand ? `${request.brand} · ${request.device}` : request.device}</td><td>{request.contact}</td><td>{formatDate(request.createdAt)}</td><td><StatusPill status={request.status} /></td><td><button type="button" className="row-more" aria-label="Abrir detalhes da solicitação" onClick={(event) => { event.stopPropagation(); setSelectedRequest((current) => current?.id === request.id ? null : request); }}><ChevronRight size={16} /></button></td></tr>,
+                       <tr key={request.id} onClick={() => setSelectedRequest((current) => current?.id === request.id ? null : request)} className={`clickable-row ${selectedRequest?.id === request.id ? "selected-row" : ""}`}><td><strong>{request.customerName || "Sem identificação"}</strong><small>{request.source === "assisted" ? "Assistido · " : ""}{request.id.slice(0, 13)}</small></td><td>{request.brand ? `${request.brand} · ${request.device}` : request.device}</td><td>{request.contact}</td><td>{formatDate(request.createdAt)}</td><td><StatusPill status={request.status} /></td><td><button type="button" className="row-more" aria-label="Abrir detalhes da solicitação" onClick={(event) => { event.stopPropagation(); setSelectedRequest((current) => current?.id === request.id ? null : request); }}><ChevronRight size={16} /></button></td></tr>,
                        selectedRequest?.id === request.id ? <tr key={`${request.id}-details`} className="history-expanded-row"><td colSpan={6}><section className="panel detail-panel history-inline-details"><div className="panel-heading"><div><h3>Detalhes da solicitação</h3><p>{request.id}</p></div><button type="button" className="secondary-button" onClick={() => setSelectedRequest(null)}>Fechar</button></div><div className="detail-grid"><div><span>Cliente</span><strong>{request.customerName || "Não informado"}</strong></div><div><span>Contato</span><strong>{request.contact || "Não informado"}</strong></div><div><span>Dispositivo</span><strong>{request.device}</strong></div>{request.brand && <div><span>Marca</span><strong>{request.brand}</strong></div>}<div><span>Status</span><StatusPill status={request.status} /></div></div>{request.message && <p className="detail-message">{request.message}</p>}{(hasTestResult(request) || request.recommendedApp) && <div className="result-box"><div><strong>{request.resultTitle || "Dados retornados pelo serviço"}</strong><button type="button" className="text-button" onClick={() => void copyResult(request)}><Copy size={14} /> Copiar</button></div>{request.recommendedApp && <p>Aplicativo: <b>{request.recommendedApp}</b></p>}{getAccessDetails(request).map((detail, index) => <p key={detail.label + "-" + index}>{detail.label}: <b>{detail.value}</b></p>)}{request.duration && <p>Duração: <b>{request.duration}</b></p>}</div>}{request.status === "needs_human" && /cloudflare|verifica[cç][aã]o humana/i.test(request.message || "") ? <div className="history-captcha-action"><div><strong>Verificação do Cloudflare pendente</strong><p>A tela de confirmação foi preparada. Abra para concluir o atendimento na mesma sessão.</p></div><button className="primary-button" type="button" onClick={() => resumeRequest(request)}><ShieldCheck size={15} /> Abrir verificação</button></div> : (["queued", "running", "awaiting_app"].includes(request.status) && <button className="secondary-button" type="button" onClick={() => resumeRequest(request)}><Activity size={14} /> {request.status === "awaiting_app" ? "Continuar atendimento" : "Acompanhar solicitação"}</button>)}</section></td></tr> : null
                      ])}
                   </tbody></table></div>

@@ -113,6 +113,27 @@ test("proxy forwards only allowed routes and keeps the worker token server-side"
   assert.equal(forwarded.options.method, "POST");
   assert.deepEqual(JSON.parse(forwarded.options.body), { message: "João" });
 
+  const assistedResponse = mockResponse();
+  const assistedBody = { confirmed: true, accessDetails: [{ label: "PIN", value: "EXEMPLO" }] };
+  await handler({
+    method: "POST",
+    query: { path: "/api/test-requests/import" },
+    headers: { cookie: "__Host-iptvflow_admin=" + token, origin: "https://app.example", host: "app.example" },
+    body: assistedBody,
+  }, assistedResponse);
+  assert.equal(assistedResponse.statusCode, 200);
+  assert.equal(forwarded.url, "https://worker.example/api/test-requests/import");
+  assert.equal(forwarded.options.headers["X-IPTVFlow-User"], "cliente01");
+  assert.deepEqual(JSON.parse(forwarded.options.body), assistedBody);
+
+  const forbiddenImport = mockResponse();
+  await handler({
+    method: "POST", query: { path: "/api/test-requests/import" },
+    headers: { cookie: "__Host-iptvflow_admin=" + token, origin: "https://unrelated.example", host: "app.example" },
+    body: assistedBody,
+  }, forbiddenImport);
+  assert.equal(forbiddenImport.statusCode, 403);
+
   const profileGet = mockResponse();
   await handler({
     method: "GET",

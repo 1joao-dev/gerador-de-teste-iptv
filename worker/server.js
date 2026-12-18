@@ -25,6 +25,7 @@ import {
 import { extractRecommendedApp } from "./futex-parser.js";
 import { AuthStore } from "./auth-store.js";
 import { isJobBlockingNewRequest } from "./job-lifecycle.js";
+import { createAssistedTestRecord } from "./assisted-import.js";
 import webpush from "web-push";
 
 const app = express();
@@ -105,9 +106,11 @@ function persistJobs() {
       const temporaryFile = jobsFile + ".tmp";
       await fs.writeFile(temporaryFile, snapshot, { encoding: "utf8", mode: 0o600 });
       await fs.rename(temporaryFile, jobsFile);
+      return true;
     })
     .catch((error) => {
       console.error("Não foi possível persistir o histórico do worker:", error?.message || "erro desconhecido");
+      return false;
     });
   return persistenceQueue;
 }
@@ -519,6 +522,7 @@ app.get("/api/health", (_req, res) => {
     status: "ok",
     service: "iptv-flow-worker",
     automationEnabled,
+    assistedImportEnabled: true,
     activeSessions: activeCount(),
     storedRequests: jobs.size,
   });
@@ -546,6 +550,34 @@ app.get("/api/test-requests", (req, res) => {
     .map(safeJob);
   res.setHeader("Cache-Control", "no-store");
   res.json({ items });
+});
+
+// Esta rota só registra os dados que o usuário recebeu no atendimento oficial.
+// Não inicia sessão externa, não envia formulários e não altera limites do provedor.
+app.post("/api/test-requests/import", async (req, res) => {
+  const identity = requestIdentity(req);
+  if (!identity.username) return res.status(401).json({ message: "Sessão inválida." });
+  let job;
+  try {
+    job = createAssistedTestRecord(req.body, identity.username);
+  } catch (error) {
+    return res.status(400).json({ message: error instanceof Error ? error.message : "Dados inválidos." });
+  }
+  // O mesmo identificador permite tentar salvar novamente sem duplicar o registro.
+  const existing = [...jobs.values()].find((item) =>
+    item.source === "assisted" && item.ownerUsername === identity.username && item.importId === job.importId);
+  if (existing) {
+    if (!await persistenceQueue) return res.status(503).json({ message: "O histórico ainda não foi salvo. Tente novamente." });
+    return res.status(200).json(safeJob(existing));
+  }
+  jobs.set(job.id, job);
+  if (!await persistJobs()) {
+    jobs.delete(job.id);
+    await persistJobs();
+    return res.status(503).json({ message: "Não foi possível salvar o histórico. Tente novamente." });
+  }
+  console.info("IPTV Flow: registro assistido salvo", { jobId: job.id });
+  return res.status(201).json(safeJob(job));
 });
 
 app.post("/api/test-requests", async (req, res) => {

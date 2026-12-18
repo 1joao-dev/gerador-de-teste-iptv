@@ -14,6 +14,12 @@ O usuário preenche nome, WhatsApp, dispositivo e marca no formulário próprio 
 
 O formato de credenciais não é fixo: o parser suporta rótulos dinâmicos como Código, Usuário, Senha, Servidor, MAC, PIN, Playlist, URL e também preserva o bloco final caso o site retorne dados sem rótulos.
 
+## Modo assistido
+
+Se o atendimento automático não estiver disponível, selecione **Assistido** em **Novo teste**. Abra a página oficial da FUTEX em outra aba, conclua o atendimento diretamente com o fornecedor e informe somente os dados de acesso recebidos. Confirme a autorização para registrá-los e clique em **Salvar teste no histórico**.
+
+Esse modo não inicia uma sessão Playwright, não solicita um novo teste ao fornecedor e não tenta contornar nenhuma proteção. Ele somente registra o que o usuário informou, com a identificação "Assistido". O acesso e a validade não são verificados pela aplicação. O registro usa a autenticação, os limites da API e a criptografia do histórico existentes e está disponível mesmo quando a automação estiver desativada.
+
 ## Arquitetura
 
 - **Painel:** Vercel (Vite + React).

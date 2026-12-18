@@ -237,6 +237,7 @@ const DEVICE_OPTIONS = [
 const ASSISTED_FIELDS = ["Código de acesso", "Usuário", "Senha", "Servidor", "Lista M3U", "Link de acesso", "MAC", "PIN", "Chave"] as const;
 const FUTEX_OFFICIAL_URL = "https://futex.com.br/teste/";
 const emptyAssistedFields = (): AccessDetail[] => [{ label: "Código de acesso", value: "" }];
+const emptyTestForm = () => ({ customerName: "", contact: "", device: "", brand: "", brandOther: "" });
 
 const BRAND_OPTIONS = ["Samsung", "LG", "TCL", "Sony", "Philips", "Panasonic", "Philco", "AOC", "Roku", "Outra"];
 const DEVICE_BRAND_DEFAULTS: Record<string, string> = {
@@ -591,7 +592,7 @@ function App() {
   const [pushBusy, setPushBusy] = useState(false);
   const [flowRequest, setFlowRequest] = useState<TestRequest | null>(null);
   const [flowStage, setFlowStage] = useState<"form" | "install" | "waiting" | "result">("form");
-  const [form, setForm] = useState({ customerName: "", contact: "", device: "", brand: "", brandOther: "" });
+  const [form, setForm] = useState(emptyTestForm);
   const refreshFlowInFlightRef = useRef(false);
 
   useEffect(() => {
@@ -727,6 +728,10 @@ function App() {
       setToast("Esta área é exclusiva para administradores.");
       return;
     }
+    if (nextPage === "new" && flowStage === "result" && !submitting) {
+      startNewTest();
+      return;
+    }
     if (nextPage === page) { setMobileMenuOpen(false); return; }
     clipboardVersionRef.current += 1;
     setReadingClipboard(false);
@@ -757,7 +762,7 @@ function App() {
     }).then((response) => {
       if (response.status === 401) {
         assistedAccountRef.current += 1;
-        clearAssistedDraft();
+        resetTestDraft();
         setSubmitting(false);
         setAuthState("unauthenticated");
         setLoginPassword("");
@@ -811,15 +816,29 @@ function App() {
     assistedImportIdRef.current = null;
   }
 
+  // A new registration must never inherit another client's form or credentials.
+  function resetTestDraft() {
+    setForm(emptyTestForm());
+    clearAssistedDraft();
+    setFlowPollError(null);
+    setFlowRequest(null);
+    setFlowStage("form");
+    setSelectedRequest(null);
+  }
+
+  function startNewTest() {
+    if (submitting || readingClipboard) return;
+    resetTestDraft();
+    setPage("new");
+    setMobileMenuOpen(false);
+  }
+
   function clearAccountWorkspace() {
     assistedAccountRef.current += 1;
-    clearAssistedDraft();
+    resetTestDraft();
     setGenerationMode("automatic");
     setSubmitting(false);
     setRequests([]);
-    setSelectedRequest(null);
-    setFlowRequest(null);
-    setFlowStage("form");
     setAccessKeys([]);
     setManagedUsers([]);
     setClients([]);
@@ -1056,7 +1075,7 @@ function App() {
 
   async function handleLogout() {
     assistedAccountRef.current += 1;
-    clearAssistedDraft();
+    resetTestDraft();
     setGenerationMode("automatic");
     setSubmitting(false);
     try {
@@ -1357,6 +1376,7 @@ function App() {
   }
 
   function startAssistedMode(request?: TestRequest) {
+    resetTestDraft();
     if (request) {
       const brand = request.brand || "";
       const knownBrand = BRAND_OPTIONS.includes(brand);
@@ -1368,12 +1388,7 @@ function App() {
         brandOther: knownBrand ? "" : brand,
       });
     }
-    clearAssistedDraft();
-    setFlowPollError(null);
     setGenerationMode("assisted");
-    setFlowRequest(null);
-    setFlowStage("form");
-    setSelectedRequest(null);
     setPage("new");
   }
 
@@ -1416,6 +1431,7 @@ function App() {
       setFlowPollError(null);
       setFlowRequest(result);
       setFlowStage("result");
+      setForm(emptyTestForm());
       clearAssistedDraft();
       setToast("Teste registrado no histórico.");
     } catch (error) {
@@ -2273,7 +2289,7 @@ function App() {
                         <button type="button" aria-pressed={generationMode === "assisted"} disabled={submitting || readingClipboard} className={generationMode === "assisted" ? "selected" : ""} onClick={() => setGenerationMode("assisted")}><UserRound size={19}/><span><strong>Assistido</strong><small>Teste no site oficial</small></span></button>
                       </div>
                       {generationMode === "assisted" && <div className="assisted-callout">
-                        <div><strong>Gere seu teste direto na FUTEX</strong><p>Abra o site em outra aba, conclua o atendimento e copie a mensagem com os dados de acesso. Volte aqui para colar e salvar.</p></div>
+                        <div><strong>Gere seu teste direto na FUTEX</strong><p>Abra o site em outra aba e copie os dados de um novo atendimento autorizado. A FUTEX pode manter a conversa anterior; confira se o teste corresponde ao cliente antes de salvar.</p></div>
                         <a className="secondary-button" href={FUTEX_OFFICIAL_URL} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"><ArrowUpRight size={16}/> Abrir FUTEX</a>
                       </div>}
                       <div className="form-section-heading"><span className="step-number">01</span><div><h3>Seus dados</h3><p>Precisamos dessas informações para solicitar seu teste.</p></div></div>
@@ -2384,7 +2400,10 @@ function App() {
                         {getAccessDetails(flowRequest).length > 0 && <button className="primary-button copy-all-button" type="button" onClick={() => void copyResult(flowRequest)}><Copy size={15} /> Copiar todos os dados</button>}
                         {flowRequest.device === "Computador" && flowRequest.source !== "assisted" && <PcAccessGuide request={flowRequest} />}
                         <div className="result-note"><Clock3 size={16} /><p>{flowRequest.source === "assisted" ? "Os dados informados foram salvos. Confira o acesso e a validade diretamente com a FUTEX." : "Seu teste foi gerado pelo sistema FUTEX. Copie as credenciais e informe no aplicativo indicado. Tudo fica organizado no histórico do IPTV Flow."}</p></div>
-                        <button className="back-button" type="button" onClick={() => { setFlowStage("form"); setFlowRequest(null); setPage("history"); }}>Concluir e abrir histórico</button>
+                        <div className="flow-action-row">
+                          <button className="secondary-button" type="button" disabled={submitting} onClick={() => { resetTestDraft(); setPage("history"); }}><History size={16}/> Abrir histórico</button>
+                          <button className="primary-button" type="button" disabled={submitting} onClick={startNewTest}><Plus size={16}/> {generationMode === "assisted" ? "Novo teste assistido" : "Novo teste"}</button>
+                        </div>
                       </>
                     )}
                   </section>

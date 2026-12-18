@@ -3969,3 +3969,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   .assisted-field-row { grid-template-columns: minmax(0, 1fr) auto; }
   .assisted-field-row .field:first-child { grid-column: 1 / -1; }
 }
+
+.assisted-paste { display: grid; gap: 10px; margin: 0 0 18px; padding: 14px; border: 1px solid var(--line-strong); border-radius: 12px; }
+.assisted-paste textarea { width: 100%; resize: vertical; min-height: 90px; font: inherit; color: inherit; background: transparent; border: 1px solid var(--line-strong); border-radius: 9px; padding: 12px; box-sizing: border-box; }

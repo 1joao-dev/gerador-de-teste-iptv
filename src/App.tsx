@@ -45,6 +45,7 @@ import {
   Zap,
 } from "lucide-react";
 import { API_BASE_URL } from "./config";
+import { parseAssistedText } from "./assisted-clipboard.js";
 
 type ClientPlanCode = "24h" | "7d" | "30d" | "90d" | "1y" | "lifetime";
 type Page = "overview" | "new" | "history" | "clients" | "access" | "settings";
@@ -573,6 +574,9 @@ function App() {
   const [workerAssistedEnabled, setWorkerAssistedEnabled] = useState(false);
   const [generationMode, setGenerationMode] = useState<"automatic" | "assisted">("automatic");
   const [assistedFields, setAssistedFields] = useState<AccessDetail[]>(emptyAssistedFields);
+  const [assistedPaste, setAssistedPaste] = useState("");
+  const [readingClipboard, setReadingClipboard] = useState(false);
+  const clipboardVersionRef = useRef(0);
   const [assistedApp, setAssistedApp] = useState("");
   const [assistedDuration, setAssistedDuration] = useState("");
   const [assistedConfirmed, setAssistedConfirmed] = useState(false);
@@ -724,6 +728,8 @@ function App() {
       return;
     }
     if (nextPage === page) { setMobileMenuOpen(false); return; }
+    clipboardVersionRef.current += 1;
+    setReadingClipboard(false);
     setPageTransitioning(true);
     window.setTimeout(() => setPageTransitioning(false), 820);
     if (nextPage === "new") { setFlowStage("form"); setFlowRequest(null); }
@@ -794,6 +800,9 @@ function App() {
   }
 
   function clearAssistedDraft() {
+    clipboardVersionRef.current += 1;
+    setAssistedPaste("");
+    setReadingClipboard(false);
     setAssistedFields(emptyAssistedFields());
     setAssistedApp("");
     setAssistedDuration("");
@@ -1375,12 +1384,12 @@ function App() {
     });
   }
 
-  async function saveAssistedRequest(data: Pick<TestRequest, "customerName" | "contact" | "device" | "brand">) {
+  async function saveAssistedRequest(data: Pick<TestRequest, "customerName" | "contact" | "device" | "brand">, imported?: { accessDetails: AccessDetail[]; duration: string }) {
     if (!workerAssistedEnabled || workerHealth !== "online") {
       setAssistedError("O serviço de registro ainda está indisponível. Verifique a conexão e tente novamente.");
       return;
     }
-    const accessDetails = assistedFields.filter((field) => field.value.trim()).map((field) => ({ ...field, value: field.value.trim() }));
+    const accessDetails = (imported?.accessDetails ?? assistedFields).filter((field) => field.value.trim()).map((field) => ({ ...field, value: field.value.trim() }));
     if (!assistedConfirmed || !accessDetails.length) {
       setAssistedError("Informe os dados recebidos e confirme que tem autorização para registrá-los.");
       return;
@@ -1394,7 +1403,7 @@ function App() {
         method: "POST",
         body: JSON.stringify({
           ...data, importId: assistedImportIdRef.current,
-          accessDetails, recommendedApp: assistedApp.trim(), duration: assistedDuration.trim(),
+          accessDetails, recommendedApp: assistedApp.trim(), duration: (imported?.duration || assistedDuration).trim(),
           confirmed: assistedConfirmed,
         }),
       });
@@ -1419,21 +1428,76 @@ function App() {
     }
   }
 
-  async function submitRequest(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function getRequestData() {
     const customerName = form.customerName.trim();
     const contact = form.contact.trim();
     const phoneDigits = contact.replace(/\D/g, "");
     const device = form.device;
     const requiresBrand = !DEVICES_WITHOUT_BRAND.has(device);
     const brand = DEVICE_BRAND_DEFAULTS[device] || (device === "Computador" ? "" : form.brand === "Outra" ? form.brandOther.trim() : form.brand);
+    if (customerName.length < 2) throw new Error("Informe seu nome para continuar.");
+    if (phoneDigits.length < 10 || phoneDigits.length > 11) throw new Error("Informe um WhatsApp válido com DDD.");
+    if (!device) throw new Error("Selecione onde você vai assistir.");
+    if (requiresBrand && !brand) throw new Error("Selecione a marca do aparelho.");
+    return { customerName, contact, device, brand };
+  }
 
-    if (customerName.length < 2) { setToast("Informe seu nome para continuar."); return; }
-    if (phoneDigits.length < 10 || phoneDigits.length > 11) { setToast("Informe um WhatsApp válido com DDD."); return; }
-    if (!device) { setToast("Selecione onde você vai assistir."); return; }
-    if (requiresBrand && !brand) { setToast("Selecione a marca do aparelho."); return; }
+  async function importAssistedText(text: string) {
+    let imported;
+    try {
+      imported = parseAssistedText(text);
+    } catch (error) {
+      setAssistedError(error instanceof Error ? error.message : "Não foi possível importar a mensagem.");
+      return;
+    }
+    setAssistedFields(imported.accessDetails);
+    if (imported.duration) setAssistedDuration(imported.duration);
+    setAssistedPaste("");
+    let data;
+    try {
+      data = getRequestData();
+    } catch (error) {
+      setAssistedError("Dados importados. " + (error instanceof Error ? error.message : "Complete os dados do cliente.") + " Depois, confirme e salve o teste.");
+      return;
+    }
+    if (!assistedConfirmed) {
+      setAssistedError("Dados importados. Confirme a autorização e toque em Salvar teste no histórico.");
+      return;
+    }
+    await saveAssistedRequest(data, imported);
+  }
+
+  async function pasteAssistedText() {
+    if (readingClipboard || submitting) return;
+    const version = clipboardVersionRef.current;
+    setReadingClipboard(true);
+    setAssistedError("");
+    try {
+      const text = await navigator.clipboard.readText();
+      if (version !== clipboardVersionRef.current) return;
+      await importAssistedText(text);
+    } catch {
+      if (version === clipboardVersionRef.current) {
+        setAssistedError("Não consegui acessar a área de transferência. Cole a mensagem no campo abaixo e toque em Importar e salvar.");
+      }
+    } finally {
+      if (version === clipboardVersionRef.current) setReadingClipboard(false);
+    }
+  }
+
+  async function submitRequest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submitting || readingClipboard) return;
+    let data;
+    try {
+      data = getRequestData();
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Confira os dados do cliente.");
+      return;
+    }
+    const { customerName, contact, device, brand } = data;
     if (generationMode === "assisted") {
-      await saveAssistedRequest({ customerName, contact, device, brand });
+      await saveAssistedRequest(data);
       return;
     }
     if (!automationReady) {
@@ -2205,24 +2269,24 @@ function App() {
                   <section className="panel request-form flow-form-panel">
                     <form onSubmit={submitRequest} autoComplete={generationMode === "assisted" ? "off" : undefined}>
                       <div className="generation-mode" role="group" aria-label="Modo de atendimento">
-                        <button type="button" aria-pressed={generationMode === "automatic"} disabled={submitting} className={generationMode === "automatic" ? "selected" : ""} onClick={() => setGenerationMode("automatic")}><Zap size={19}/><span><strong>Automático</strong><small>Atendimento pelo servidor</small></span></button>
-                        <button type="button" aria-pressed={generationMode === "assisted"} disabled={submitting} className={generationMode === "assisted" ? "selected" : ""} onClick={() => setGenerationMode("assisted")}><UserRound size={19}/><span><strong>Assistido</strong><small>Teste no site oficial</small></span></button>
+                        <button type="button" aria-pressed={generationMode === "automatic"} disabled={submitting || readingClipboard} className={generationMode === "automatic" ? "selected" : ""} onClick={() => setGenerationMode("automatic")}><Zap size={19}/><span><strong>Automático</strong><small>Atendimento pelo servidor</small></span></button>
+                        <button type="button" aria-pressed={generationMode === "assisted"} disabled={submitting || readingClipboard} className={generationMode === "assisted" ? "selected" : ""} onClick={() => setGenerationMode("assisted")}><UserRound size={19}/><span><strong>Assistido</strong><small>Teste no site oficial</small></span></button>
                       </div>
                       {generationMode === "assisted" && <div className="assisted-callout">
-                        <div><strong>Gere seu teste direto na FUTEX</strong><p>Abra o site em outra aba, conclua o atendimento e volte aqui com os dados recebidos.</p></div>
+                        <div><strong>Gere seu teste direto na FUTEX</strong><p>Abra o site em outra aba, conclua o atendimento e copie a mensagem com os dados de acesso. Volte aqui para colar e salvar.</p></div>
                         <a className="secondary-button" href={FUTEX_OFFICIAL_URL} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"><ArrowUpRight size={16}/> Abrir FUTEX</a>
                       </div>}
                       <div className="form-section-heading"><span className="step-number">01</span><div><h3>Seus dados</h3><p>Precisamos dessas informações para solicitar seu teste.</p></div></div>
                       <div className="form-grid two-columns">
-                        <label className="field"><span>Nome completo</span><input value={form.customerName} onChange={(event) => updateForm("customerName", event.target.value)} placeholder="Como podemos te chamar?" autoComplete="name" maxLength={100} required /></label>
-                        <label className="field"><span>WhatsApp com DDD</span><input type="tel" inputMode="tel" value={form.contact} onChange={(event) => updateForm("contact", event.target.value)} placeholder="(11) 99999-9999" autoComplete="tel" maxLength={16} required /></label>
+                        <label className="field"><span>Nome completo</span><input disabled={submitting || readingClipboard} value={form.customerName} onChange={(event) => updateForm("customerName", event.target.value)} placeholder="Como podemos te chamar?" autoComplete="name" maxLength={100} required /></label>
+                        <label className="field"><span>WhatsApp com DDD</span><input disabled={submitting || readingClipboard} type="tel" inputMode="tel" value={form.contact} onChange={(event) => updateForm("contact", event.target.value)} placeholder="(11) 99999-9999" autoComplete="tel" maxLength={16} required /></label>
                       </div>
                       <div className="form-separator" />
                       <div className="form-section-heading"><span className="step-number">02</span><div><h3>Onde você vai assistir?</h3><p>Escolha o aparelho. A FUTEX indicará o aplicativo compatível durante o atendimento.</p></div></div>
                       <div className="device-grid flow-device-grid">
                         {DEVICE_OPTIONS.map((option) => {
                           const Icon = option.icon;
-                          return <button type="button" key={option.value} className={"device-option " + (form.device === option.value ? "selected" : "")} onClick={() => updateForm("device", option.value)} aria-pressed={form.device === option.value}>
+                          return <button type="button" disabled={submitting || readingClipboard} key={option.value} className={"device-option " + (form.device === option.value ? "selected" : "")} onClick={() => updateForm("device", option.value)} aria-pressed={form.device === option.value}>
                             <span className="device-icon"><Icon size={18} /></span>
                             <strong>{option.value}</strong>
                             <small>{option.detail}</small>
@@ -2235,17 +2299,23 @@ function App() {
                         <div className="form-separator" />
                         <div className="form-section-heading"><span className="step-number">03</span><div><h3>Marca do aparelho</h3><p>Selecione a marca para receber a indicação correta.</p></div></div>
                         <div className="brand-grid">
-                          {BRAND_OPTIONS.map((brand) => <button type="button" key={brand} className={"brand-option " + (form.brand === brand ? "selected" : "")} onClick={() => { updateForm("brand", brand); if (brand !== "Outra") updateForm("brandOther", ""); }} aria-pressed={form.brand === brand}>
+                          {BRAND_OPTIONS.map((brand) => <button type="button" disabled={submitting || readingClipboard} key={brand} className={"brand-option " + (form.brand === brand ? "selected" : "")} onClick={() => { updateForm("brand", brand); if (brand !== "Outra") updateForm("brandOther", ""); }} aria-pressed={form.brand === brand}>
                             {brand === "Outra" ? <Plus size={14} /> : <span className="brand-option-dot" />}
                             {brand}
                             {form.brand === brand && <Check size={13} />}
                           </button>)}
                         </div>
-                        {form.brand === "Outra" && <label className="field other-brand-field"><span>Digite a marca</span><input value={form.brandOther} onChange={(event) => updateForm("brandOther", event.target.value)} placeholder="Ex.: Hisense, Toshiba..." maxLength={60} required /></label>}
+                        {form.brand === "Outra" && <label className="field other-brand-field"><span>Digite a marca</span><input disabled={submitting || readingClipboard} value={form.brandOther} onChange={(event) => updateForm("brandOther", event.target.value)} placeholder="Ex.: Hisense, Toshiba..." maxLength={60} required /></label>}
                       </>}
                       {generationMode === "assisted" && <>
                         <div className="form-separator"/>
-                        <div className="form-section-heading"><span className="step-number">04</span><div><h3>Dados recebidos da FUTEX</h3><p>Adicione somente os campos que apareceram no seu teste.</p></div></div>
+                        <div className="form-section-heading"><span className="step-number">04</span><div><h3>Dados recebidos da FUTEX</h3><p>Copie a mensagem de acesso na FUTEX e importe todos os dados de uma vez.</p></div></div>
+                        <label className="assisted-consent"><input type="checkbox" checked={assistedConfirmed} onChange={(event) => setAssistedConfirmed(event.target.checked)} required disabled={submitting || readingClipboard}/><span>Confirmo que recebi esses dados no atendimento oficial e tenho autorização para registrá-los.</span></label>
+                        <div className="assisted-paste">
+                          <button className="primary-button" type="button" disabled={submitting || readingClipboard} onClick={() => void pasteAssistedText()}>{readingClipboard ? <LoaderCircle className="spin" size={16}/> : <Copy size={16}/>} Colar e salvar</button>
+                          <label className="field"><span>Ou cole a mensagem de acesso aqui</span><textarea value={assistedPaste} onChange={(event) => setAssistedPaste(event.target.value)} disabled={submitting || readingClipboard} rows={4} maxLength={40000} placeholder={"URL: ...\nUsuário: ...\nSenha: ..."} autoComplete="off" autoCapitalize="none" spellCheck={false}/></label>
+                          <button className="secondary-button" type="button" disabled={submitting || readingClipboard || !assistedPaste.trim()} onClick={() => void importAssistedText(assistedPaste)}>Importar e salvar</button>
+                        </div>
                         <div className="assisted-fields">
                           {assistedFields.map((field, index) => <div key={index} className="assisted-field-row">
                             <label className="field"><span>Tipo de dado</span><select disabled={submitting} value={field.label} onChange={(event) => setAssistedFields((current) => current.map((item, i) => i === index ? {...item, label: event.target.value} : item))}>
@@ -2256,15 +2326,14 @@ function App() {
                           <button className="secondary-button assisted-add" type="button" disabled={submitting || assistedFields.length >= ASSISTED_FIELDS.length} onClick={addAssistedField}><Plus size={15}/> Adicionar outro campo</button>
                         </div>
                         <div className="form-grid two-columns assisted-extra">
-                          <label className="field"><span>Aplicativo (opcional)</span><input value={assistedApp} onChange={(event) => setAssistedApp(event.target.value)} maxLength={80} placeholder="Ex.: Uniplay"/></label>
-                          <label className="field"><span>Duração informada (opcional)</span><input value={assistedDuration} onChange={(event) => setAssistedDuration(event.target.value)} maxLength={40} placeholder="Ex.: 6 horas"/></label>
+                          <label className="field"><span>Aplicativo (opcional)</span><input disabled={submitting || readingClipboard} value={assistedApp} onChange={(event) => setAssistedApp(event.target.value)} maxLength={80} placeholder="Ex.: Uniplay"/></label>
+                          <label className="field"><span>Duração informada (opcional)</span><input disabled={submitting || readingClipboard} value={assistedDuration} onChange={(event) => setAssistedDuration(event.target.value)} maxLength={40} placeholder="Ex.: 6 horas"/></label>
                         </div>
-                        <label className="assisted-consent"><input type="checkbox" checked={assistedConfirmed} onChange={(event) => setAssistedConfirmed(event.target.checked)} required disabled={submitting}/><span>Confirmo que recebi esses dados no atendimento oficial e tenho autorização para registrá-los.</span></label>
                         {assistedError && <p role="alert" className="detail-message assisted-error">{assistedError}</p>}
                       </>}
                       <div className="form-submit-footer">
                         <div className="form-trust-note"><ShieldCheck size={16} /><span><strong>Seus dados protegidos</strong><small>{generationMode === "assisted" ? "Os dados serão salvos no histórico, sem nova solicitação à FUTEX." : "O teste é solicitado diretamente ao sistema FUTEX."}</small></span></div>
-                        <button className="primary-button generate-button" type="submit" disabled={submitting || (generationMode === "assisted" ? workerHealth !== "online" || !workerAssistedEnabled : !automationReady)}>
+                        <button className="primary-button generate-button" type="submit" disabled={submitting || readingClipboard || (generationMode === "assisted" ? workerHealth !== "online" || !workerAssistedEnabled : !automationReady)}>
                           {submitting ? <LoaderCircle className="spin" size={17} /> : generationMode === "assisted" ? <Check size={17}/> : <Zap size={17} />}
                           {submitting ? (generationMode === "assisted" ? "Salvando..." : "Enviando solicitação...") : generationMode === "assisted" ? "Salvar teste no histórico" : "Gerar teste grátis"}
                           {!submitting && <ArrowRight size={16} />}
